@@ -2816,7 +2816,7 @@ def inicializar_estado() -> None:
         "cargo_fijo_alto": DEFAULT_TARIFA_BTS1["cargo_fijo_alto"],
         "nombre_k1": "Calentador de Agua (Relé K1)",
         "nombre_k2": "Aire Secundario (Relé K2)",
-        "nombre_k3": "Bomba / Motor 1-3 HP (Relé K3)",
+        "nombre_k3": "Circuito 3 / Bomba o Carga Aux. (Relé K3)",
         "nombre_k4": "Contactor General 63A (Relé K4)",
         "sim_fuente": "EDE",
         "sim_kwh": 445.0,
@@ -3506,7 +3506,7 @@ def renderizar_banner_estado() -> None:
         texto = f"PROTECCIÓN DE VOLTAJE ACTIVA | L1: {v_l1:.1f}V · L2: {v_l2:.1f}V"
     elif falla_motor:
         clase, icono = "status-danger", "🚨"
-        texto = f"MOTOR 1-3 HP PROTEGIDO (ROTOR BLOQUEADO) | L1: {v_l1:.1f}V · L2: {v_l2:.1f}V"
+        texto = f"PROTECCIÓN DE SOBRECORRIENTE EN CIRCUITO K3 ACTIVA | L1: {v_l1:.1f}V · L2: {v_l2:.1f}V"
     elif falla_temp:
         clase, icono = "status-danger", "🌡️"
         texto = f"ALERTA TÉRMICA EN GABINETE ({temp_gabinete_c:.1f} °C ≥ {temp_alerta_c:.0f} °C) | Revisar ventilación"
@@ -3630,8 +3630,8 @@ def renderizar_bloque_control_circuitos(key_prefix: str = "panel") -> None:
                 "estado": bool(lectura.get("estado_rele_3", True)),
                 "bloqueado": bloqueo_gral or falla_motor,
                 "pendiente": _es_pendiente(3, bool(lectura.get("estado_rele_3", True))),
-                "sub_on": "Encendido · Sin rotor bloqueado",
-                "sub_off": "BLOQUEADO · Rotor trabado" if falla_motor else "Apagado",
+                "sub_on": "Guardián Activo · Encendido" if modo_auto_actual else "Manual · Encendido",
+                "sub_off": "BLOQUEADO · Sobrecorriente" if falla_motor else "Apagado",
                 "es_falla": falla_motor,
             },
             {
@@ -3680,9 +3680,9 @@ def renderizar_bloque_control_circuitos(key_prefix: str = "panel") -> None:
             st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
             rearme_pend = bool(usando_datos_vivos and config_reles and config_reles.get("reset_falla_motor_solicitado"))
             if rearme_pend:
-                st.info("⏳ Rearme de motor solicitado. Esperando confirmación del ESP32-S3...")
+                st.info("⏳ Rearme de circuito K3 solicitado. Esperando confirmación del ESP32-S3...")
             elif st.button(
-                "🔄 Rearmar Protección de Motor (K3)",
+                "🔄 Rearmar Protección de Sobrecorriente (K3)",
                 type="primary",
                 disabled=equipo_offline,
                 key=f"btn_rearme_motor_{key_prefix}",
@@ -3941,7 +3941,6 @@ def vista_panel_principal() -> None:
             st.markdown("#### Resumen de Calidad de Red y Gabinete")
             badge_neutro = '<span class="badge-err">Asimetría Alta</span>' if falla_neutro else '<span class="badge-ok">Estable</span>'
             badge_desb = '<span class="badge-warn">Desbalanceado</span>' if falla_desb else '<span class="badge-ok">Balance OK</span>'
-            badge_motor = '<span class="badge-err">Rotor Trabado</span>' if falla_motor else '<span class="badge-ok">Normal</span>'
             if temp_gabinete_c is None:
                 txt_temp = "Sin sensor DS18B20"
                 badge_temp = '<span class="badge-warn">N/D</span>'
@@ -3963,10 +3962,6 @@ def vista_panel_principal() -> None:
                     <div class="diag-row">
                         <span><strong>Neutro</strong> (ΔV = {dif_v:.1f} V · I<sub>N</sub> ≈ {i_neutro:.1f} A)</span>
                         {badge_neutro}
-                    </div>
-                    <div class="diag-row">
-                        <span><strong>Motor 1-3 HP (AC-3)</strong></span>
-                        {badge_motor}
                     </div>
                     <div class="diag-row">
                         <span><strong>Temperatura Gabinete (J3)</strong> ({txt_temp})</span>
@@ -4352,7 +4347,7 @@ def vista_control_circuitos() -> None:
                 key="inp_kw_nom_k2",
             )
             st.session_state["kw_nom_k3"] = p_c1.number_input(
-                "K3 Motor (kW)", min_value=0.1, max_value=12.0,
+                "K3 (kW)", min_value=0.1, max_value=12.0,
                 value=float(st.session_state.get("kw_nom_k3", 1.5)), step=0.1, format="%.1f",
                 key="inp_kw_nom_k3",
             )
@@ -4948,7 +4943,7 @@ def _calcular_rango_slider_kwh(umbral: float) -> tuple[float, float]:
 
 def vista_simulador() -> None:
     st.subheader("🧪 Simulador de Escenarios Eléctricos RD")
-    st.caption("Prueba cómo responde el Guardián ante el riesgo de salto tarifario, apagones (inversor), neutro flotante o rotor bloqueado.")
+    st.caption("Prueba cómo responde el Guardián ante el riesgo de salto tarifario, apagones (inversor), neutro flotante o sobrecorriente en K3.")
 
     umbral_sim = float(cfg_tarifa["umbral_bts1"])
     max_kwh_slider, step_kwh = _calcular_rango_slider_kwh(umbral_sim)
@@ -5027,7 +5022,7 @@ def vista_simulador() -> None:
                     f"(dentro del límite de {umbral_sim:.0f} kWh)."
                 )
             st.session_state["sim_i_motor"] = st.slider(
-                "Corriente pico motor 1-3 HP (A) (>32 A dispara rotor bloqueado)",
+                "Corriente pico Circuito K3 (A) (>32 A dispara protección de sobrecorriente)",
                 0.0, 50.0, float(st.session_state["sim_i_motor"]), step=0.5,
             )
 
@@ -5098,7 +5093,7 @@ def vista_configuracion() -> None:
         c1, c2 = st.columns(2)
         n_k1 = c1.text_input("Nombre Relé K1 (Prioridad Baja)", value=st.session_state["nombre_k1"])
         n_k2 = c2.text_input("Nombre Relé K2 (Ciclable)", value=st.session_state["nombre_k2"])
-        n_k3 = c1.text_input("Nombre Relé K3 (Motor 1-3 HP AC-3)", value=st.session_state["nombre_k3"])
+        n_k3 = c1.text_input("Nombre Relé K3 (Circuito 3)", value=st.session_state["nombre_k3"])
         n_k4 = c2.text_input("Nombre Relé K4 (General 63A)", value=st.session_state["nombre_k4"])
 
     with st.container(border=True):
@@ -5309,7 +5304,7 @@ def vista_configuracion() -> None:
             if b1.button("📅 Reiniciar Ciclo Mensual kWh", use_container_width=True):
                 if enviar_comando_supabase(cliente_sb, st.session_state["device_id"], {"reset_ciclo_solicitado": True}):
                     st.success("Reinicio de ciclo enviado al dispositivo.")
-            if b2.button("🔄 Rearmar Falla de Motor (K3)", use_container_width=True):
+            if b2.button("🔄 Rearmar Protección Circuito K3", use_container_width=True):
                 if enviar_comando_supabase(cliente_sb, st.session_state["device_id"], {"reset_falla_motor_solicitado": True}):
                     st.success("Solicitud de rearme enviada al dispositivo.")
 
