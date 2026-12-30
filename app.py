@@ -731,17 +731,115 @@ CUSTOM_CSS = """
     .source-lamp-box.active-inv .source-lamp-sub { color: #B45309; }
     .source-lamp-box.offline .source-lamp-sub    { color: #B91C1C; }
 
-    /* Cuadrícula compacta 2x2 de parámetros de calidad de energía */
+    /* Contenedor ampliado y uniforme para el gráfico principal + facturación */
+    .gauge-hero-wrap svg {
+        max-width: 500px !important;
+    }
+    .kpi-hero-box {
+        background: #F8FAFC;
+        border: 1.5px solid #E2E8F0;
+        border-radius: 16px;
+        padding: 18px 20px;
+        text-align: center;
+        margin: 8px 0 12px 0;
+    }
+    .kpi-hero-box.highlight-ok {
+        background: linear-gradient(135deg, #F0FDF4 0%, #ECFDF5 100%);
+        border-color: #86EFAC;
+    }
+    .kpi-hero-box.highlight-danger {
+        background: linear-gradient(135deg, #FEF2F2 0%, #FFF1F2 100%);
+        border-color: #FCA5A5;
+    }
+    .kpi-hero-label {
+        font-size: 0.96rem;
+        font-weight: 700;
+        color: #475569;
+        margin-bottom: 6px;
+        letter-spacing: 0.01em;
+    }
+    .kpi-hero-value {
+        font-size: clamp(1.75rem, 2.8vw, 2.35rem);
+        font-weight: 800;
+        color: #0F172A;
+        letter-spacing: -0.025em;
+        line-height: 1.12;
+        white-space: nowrap;
+    }
+    .kpi-hero-sub {
+        font-size: 0.92rem;
+        color: #475569;
+        margin-top: 6px;
+        font-weight: 600;
+    }
+    .savings-banner-wide {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        gap: 12px;
+        padding: 14px 18px;
+        border-radius: 14px;
+        margin-top: 8px;
+        font-size: 0.98rem;
+        font-weight: 600;
+    }
+
+    /* Encabezado horizontal y cuadrícula ancha 4 columnas para Calidad de Energía (abajo a lo largo) */
+    .pq-wide-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-bottom: 12px;
+    }
+    .pq-wide-title {
+        font-size: 1.18rem;
+        font-weight: 800;
+        color: #0F172A;
+        margin: 0;
+        line-height: 1.2;
+    }
+    .pq-wide-sub {
+        font-size: 0.80rem;
+        font-weight: 600;
+        color: #64748B;
+        margin-top: 2px;
+    }
     .pq-grid {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 9px;
-        margin-bottom: 10px;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+        margin-bottom: 12px;
+    }
+    @media (max-width: 900px) {
+        .pq-grid {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
     }
     @media (max-width: 560px) {
         .pq-grid, .source-lamp-grid {
             grid-template-columns: 1fr;
         }
+    }
+    .pq-footer-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 12px;
+        padding: 10px 14px;
+        border-radius: 12px;
+        background: #F8FAFC;
+        border: 1px solid #E2E8F0;
+    }
+    .pq-footer-temp {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 0.88rem;
+        color: #1E293B;
     }
     .pq-card {
         background: #F8FAFC;
@@ -772,10 +870,10 @@ CUSTOM_CSS = """
         letter-spacing: 0.03em;
     }
     .pq-val {
-        font-size: 0.98rem;
+        font-size: 1.12rem;
         font-weight: 800;
         color: #0F172A;
-        line-height: 1.2;
+        line-height: 1.22;
         white-space: nowrap;
     }
     .pq-sub {
@@ -4357,7 +4455,7 @@ def renderizar_bloque_control_circuitos(key_prefix: str = "panel") -> None:
                 st.rerun()
 
 
-# ==================== VISTA 1: PANEL PRINCIPAL (LIMPIO, SIN DUPLICAR CIRCUITOS) ====================
+# ==================== VISTA 1: PANEL PRINCIPAL (MEDIDOR + FACTURACIÓN ARRIBA · CALIDAD ABAJO A LO LARGO) ====================
 def vista_panel_principal() -> None:
     renderizar_banner_estado()
 
@@ -4366,35 +4464,30 @@ def vista_panel_principal() -> None:
         modo_dial = "proyeccion"
         st.session_state["modo_dial"] = "proyeccion"
 
-    col_izq, col_der = st.columns([1.15, 0.95], gap="large")
+    # ==================== BLOQUE SUPERIOR (ANCHO COMPLETO): MEDIDOR + FACTURACIÓN Y AHORRO ====================
+    with st.container(border=True):
+        st.markdown('<div class="dial-selector-hint">Selecciona la vista del medidor</div>', unsafe_allow_html=True)
 
-    # ---- COLUMNA IZQUIERDA: SELECTOR DE VISTA + VELOCÍMETRO INTACTO ----
-    with col_izq:
-        with st.container(border=True):
-            st.markdown('<div class="dial-selector-hint">Selecciona la vista del medidor</div>', unsafe_allow_html=True)
-
-            # Fila 1: Proyección de Cierre y Consumo Acumulado
-            b_col1, b_col2 = st.columns(2, gap="small")
-            with b_col1:
-                if st.button(
-                    "📈 Proyección de Cierre",
-                    key="btn_dial_proyeccion",
-                    type="primary" if modo_dial == "proyeccion" else "secondary",
-                    use_container_width=True,
-                ):
-                    st.session_state["modo_dial"] = "proyeccion"
-                    st.rerun()
-            with b_col2:
-                if st.button(
-                    "⚡ Consumo Acumulado",
-                    key="btn_dial_acumulado",
-                    type="primary" if modo_dial == "acumulado" else "secondary",
-                    use_container_width=True,
-                ):
-                    st.session_state["modo_dial"] = "acumulado"
-                    st.rerun()
-
-            # Fila 2: Botón destacado para visualizar proyección por encima de los 700 kWh
+        b_col1, b_col2, b_col3 = st.columns([1.0, 1.0, 1.28], gap="small")
+        with b_col1:
+            if st.button(
+                "📈 Proyección de Cierre",
+                key="btn_dial_proyeccion",
+                type="primary" if modo_dial == "proyeccion" else "secondary",
+                use_container_width=True,
+            ):
+                st.session_state["modo_dial"] = "proyeccion"
+                st.rerun()
+        with b_col2:
+            if st.button(
+                "⚡ Consumo Acumulado",
+                key="btn_dial_acumulado",
+                type="primary" if modo_dial == "acumulado" else "secondary",
+                use_container_width=True,
+            ):
+                st.session_state["modo_dial"] = "acumulado"
+                st.rerun()
+        with b_col3:
             if st.button(
                 f"🚨 Proyección > {umbral_bts1:.0f} kWh (Sin Subsidio)",
                 key="btn_dial_sobre_700",
@@ -4404,325 +4497,307 @@ def vista_panel_principal() -> None:
                 st.session_state["modo_dial"] = "sobre_700"
                 st.rerun()
 
-            # Lógica de datos de la gráfica (sin tocar la función del velocímetro)
-            min_sobre = int(umbral_bts1) + 1
-            max_sobre = max(850, min_sobre + 149)
-            valor_banner_ahorro = ahorro_rd
-            en_riesgo_banner = proy_kwh > umbral_bts1
+        # Lógica de datos de la gráfica (sin tocar generar_svg_velocimetro)
+        min_sobre = int(umbral_bts1) + 1
+        max_sobre = max(850, min_sobre + 149)
+        valor_banner_ahorro = ahorro_rd
+        en_riesgo_banner = proy_kwh > umbral_bts1
 
-            if modo_dial == "acumulado":
-                sub_pie = f"Proyección mensual estimada: {proy_kwh:.0f} kWh"
-                svg_html = generar_svg_velocimetro(
-                    kwh_ede,
-                    "Consumo Acumulado",
-                    "del Ciclo (kWh)",
-                    sub_pie,
-                )
-                kpi_html = f"""
-                <div class="kpi-single">
-                  <div class="kpi-box">
-                    <div class="kpi-label">Consumo Acumulado Actual</div>
-                    <div class="kpi-value">RD$ {costo_actual_rd:,.2f}</div>
-                    <div class="kpi-sub">({kwh_ede:.1f} kWh · Prom: RD$ {costo_prom_kwh:.2f}/kWh)</div>
-                  </div>
-                </div>
-                """
+        if modo_dial == "acumulado":
+            sub_pie = f"Proyección mensual estimada: {proy_kwh:.0f} kWh"
+            svg_html = generar_svg_velocimetro(
+                kwh_ede,
+                "Consumo Acumulado",
+                "del Ciclo (kWh)",
+                sub_pie,
+            )
+            kpi_html = f"""
+            <div class="kpi-hero-box">
+              <div class="kpi-hero-label">Consumo Acumulado Actual</div>
+              <div class="kpi-hero-value">RD$ {costo_actual_rd:,.2f}</div>
+              <div class="kpi-hero-sub">{kwh_ede:.1f} kWh acumulados · Precio promedio: RD$ {costo_prom_kwh:.2f}/kWh</div>
+            </div>
+            """
+            mostrar_slider_sobre700 = False
+            nota_sobre700 = None
+            desglose_activo = desglose_actual
+            titulo_desglose = f"Consumo acumulado ({kwh_ede:.1f} kWh)"
+            total_desglose = costo_actual_rd
+            kwh_desglose = kwh_ede
+
+        elif modo_dial == "sobre_700":
+            if proy_kwh > umbral_bts1:
+                kwh_alta = proy_kwh
+                sub_pie = f"Proyección real sobre {umbral_bts1:.0f} kWh · Sin subsidio BTS1"
                 mostrar_slider_sobre700 = False
-                nota_sobre700 = None
-                desglose_activo = desglose_actual
-                titulo_desglose = f"Consumo acumulado ({kwh_ede:.1f} kWh)"
-                total_desglose = costo_actual_rd
-                kwh_desglose = kwh_ede
-
-            elif modo_dial == "sobre_700":
-                if proy_kwh > umbral_bts1:
-                    kwh_alta = proy_kwh
-                    sub_pie = f"Proyección real sobre {umbral_bts1:.0f} kWh · Sin subsidio BTS1"
-                    mostrar_slider_sobre700 = False
-                    nota_sobre700 = f"Mostrando tu proyección actual ({kwh_alta:.0f} kWh), que supera los {umbral_bts1:.0f} kWh."
-                else:
-                    val_guardado = int(st.session_state.get("sim_sobre_700_kwh", min(max_sobre, int(umbral_bts1) + 50)))
-                    val_guardado = max(min_sobre, min(max_sobre, val_guardado))
-                    st.session_state["sim_sobre_700_kwh"] = val_guardado
-                    kwh_alta = float(val_guardado)
-                    sub_pie = f"Escenario > {umbral_bts1:.0f} kWh · Sin subsidio BTS1"
-                    mostrar_slider_sobre700 = True
-                    nota_sobre700 = (
-                        f"Escenario simulado: +{kwh_alta - umbral_bts1:.0f} kWh sobre el límite "
-                        f"(tu proyección actual es {proy_kwh:.0f} kWh)."
-                    )
-
-                costo_alta_rd, desglose_alta = desglosar_factura_bts1_rd(kwh_alta, cfg_tarifa)
-                costo_prom_alta = (costo_alta_rd / kwh_alta) if kwh_alta > 0 else 0.0
-                costo_en_limite = calcular_factura_bts1_rd(umbral_bts1, cfg_tarifa)
-                sobrecosto_rd = max(0.0, costo_alta_rd - costo_en_limite)
-                desglose_activo = desglose_alta
-                titulo_desglose = f"Escenario > {umbral_bts1:.0f} kWh ({kwh_alta:.1f} kWh)"
-                total_desglose = costo_alta_rd
-                kwh_desglose = kwh_alta
-
-                svg_html = generar_svg_velocimetro(
-                    kwh_alta,
-                    f"Proyección > {umbral_bts1:.0f} kWh",
-                    "Sin Subsidio (kWh)",
-                    sub_pie,
+                nota_sobre700 = f"Mostrando tu proyección actual ({kwh_alta:.0f} kWh), que supera los {umbral_bts1:.0f} kWh."
+            else:
+                val_guardado = int(st.session_state.get("sim_sobre_700_kwh", min(max_sobre, int(umbral_bts1) + 50)))
+                val_guardado = max(min_sobre, min(max_sobre, val_guardado))
+                st.session_state["sim_sobre_700_kwh"] = val_guardado
+                kwh_alta = float(val_guardado)
+                sub_pie = f"Escenario > {umbral_bts1:.0f} kWh · Sin subsidio BTS1"
+                mostrar_slider_sobre700 = True
+                nota_sobre700 = (
+                    f"Escenario simulado: +{kwh_alta - umbral_bts1:.0f} kWh sobre el límite "
+                    f"(tu proyección actual es {proy_kwh:.0f} kWh)."
                 )
-                kpi_html = f"""
-                <div class="kpi-single">
-                  <div class="kpi-box highlight-danger">
-                    <div class="kpi-label">Factura Proyectada (&gt; {umbral_bts1:.0f} kWh)</div>
-                    <div class="kpi-value">RD$ {costo_alta_rd:,.2f}</div>
-                    <div class="kpi-sub">({kwh_alta:.1f} kWh · Prom: RD$ {costo_prom_alta:.2f}/kWh · +RD$ {sobrecosto_rd:,.2f} vs. {umbral_bts1:.0f} kWh)</div>
-                  </div>
-                </div>
-                """
-                valor_banner_ahorro = sobrecosto_rd
-                en_riesgo_banner = True
 
-            else:  # "proyeccion"
-                sub_pie = f"Límite subsidiado BTS1: {umbral_bts1:.0f} kWh · Restan {max(0.0, umbral_bts1 - kwh_ede):.1f} kWh"
-                svg_html = generar_svg_velocimetro(
-                    proy_kwh,
-                    "Proyección de Cierre",
-                    "de Mes (kWh)",
-                    sub_pie,
+            costo_alta_rd, desglose_alta = desglosar_factura_bts1_rd(kwh_alta, cfg_tarifa)
+            costo_prom_alta = (costo_alta_rd / kwh_alta) if kwh_alta > 0 else 0.0
+            costo_en_limite = calcular_factura_bts1_rd(umbral_bts1, cfg_tarifa)
+            sobrecosto_rd = max(0.0, costo_alta_rd - costo_en_limite)
+            desglose_activo = desglose_alta
+            titulo_desglose = f"Escenario > {umbral_bts1:.0f} kWh ({kwh_alta:.1f} kWh)"
+            total_desglose = costo_alta_rd
+            kwh_desglose = kwh_alta
+
+            svg_html = generar_svg_velocimetro(
+                kwh_alta,
+                f"Proyección > {umbral_bts1:.0f} kWh",
+                "Sin Subsidio (kWh)",
+                sub_pie,
+            )
+            kpi_html = f"""
+            <div class="kpi-hero-box highlight-danger">
+              <div class="kpi-hero-label">Factura Proyectada (&gt; {umbral_bts1:.0f} kWh · Sin Subsidio)</div>
+              <div class="kpi-hero-value">RD$ {costo_alta_rd:,.2f}</div>
+              <div class="kpi-hero-sub">{kwh_alta:.1f} kWh · Prom: RD$ {costo_prom_alta:.2f}/kWh · +RD$ {sobrecosto_rd:,.2f} vs. límite de {umbral_bts1:.0f} kWh</div>
+            </div>
+            """
+            valor_banner_ahorro = sobrecosto_rd
+            en_riesgo_banner = True
+
+        else:  # "proyeccion"
+            sub_pie = f"Límite subsidiado BTS1: {umbral_bts1:.0f} kWh · Restan {max(0.0, umbral_bts1 - kwh_ede):.1f} kWh"
+            svg_html = generar_svg_velocimetro(
+                proy_kwh,
+                "Proyección de Cierre",
+                "de Mes (kWh)",
+                sub_pie,
+            )
+            clase_proy = "highlight-ok" if proy_kwh <= umbral_bts1 else "highlight-danger"
+            sub_proy = (
+                f"Subsidio BTS-1 a salvo · Promedio proyectado: RD$ {(costo_proy_rd / proy_kwh) if proy_kwh > 0 else 0.0:.2f}/kWh"
+                if proy_kwh <= umbral_bts1
+                else f"Supera los {umbral_bts1:.0f} kWh · Sin subsidio BTS-1"
+            )
+            kpi_html = f"""
+            <div class="kpi-hero-box {clase_proy}">
+              <div class="kpi-hero-label">Factura Proyectada de Cierre de Mes</div>
+              <div class="kpi-hero-value">RD$ {costo_proy_rd:,.2f}</div>
+              <div class="kpi-hero-sub">{sub_proy}</div>
+            </div>
+            """
+            mostrar_slider_sobre700 = False
+            nota_sobre700 = None
+            desglose_activo = desglose_proy
+            titulo_desglose = f"Proyección mensual ({proy_kwh:.1f} kWh)"
+            total_desglose = costo_proy_rd
+            kwh_desglose = proy_kwh
+
+        # Velocímetro ampliado y centrado
+        st.markdown(f'<div class="gauge-hero-wrap">{svg_html}</div>', unsafe_allow_html=True)
+
+        # Facturación y Ahorro Estimado justo debajo del gráfico (como al inicio)
+        st.markdown(limpiar_html(kpi_html), unsafe_allow_html=True)
+
+        if desglose_activo:
+            prom_activo = (total_desglose / kwh_desglose) if kwh_desglose > 0 else 0.0
+            with st.expander(f"🧾 Ver desglose del cálculo — {titulo_desglose}", expanded=False):
+                df_desg = pd.DataFrame(desglose_activo)
+                st.dataframe(
+                    df_desg,
+                    use_container_width=True,
+                    hide_index=True,
+                    column_config={
+                        "kWh aplicados": st.column_config.NumberColumn(format="%.2f"),
+                        "Tarifa (RD$/kWh)": st.column_config.NumberColumn(format="RD$ %.2f"),
+                        "Subtotal (RD$)": st.column_config.NumberColumn(format="RD$ %.2f"),
+                    },
                 )
-                clase_proy = "highlight-ok" if proy_kwh <= umbral_bts1 else "highlight-danger"
-                sub_proy = (
-                    "(Subsidio BTS1 a salvo)"
-                    if proy_kwh <= umbral_bts1
-                    else f"(Supera los {umbral_bts1:.0f} kWh · Sin subsidio)"
+                st.caption(
+                    f"Total: **RD$ {total_desglose:,.2f}** ÷ **{kwh_desglose:.1f} kWh** = "
+                    f"precio promedio ponderado de **RD$ {prom_activo:.2f}/kWh**."
                 )
-                kpi_html = f"""
-                <div class="kpi-single">
-                  <div class="kpi-box {clase_proy}">
-                    <div class="kpi-label">Factura Proyectada</div>
-                    <div class="kpi-value">RD$ {costo_proy_rd:,.2f}</div>
-                    <div class="kpi-sub">{sub_proy}</div>
-                  </div>
-                </div>
-                """
-                mostrar_slider_sobre700 = False
-                nota_sobre700 = None
-                desglose_activo = desglose_proy
-                titulo_desglose = f"Proyección mensual ({proy_kwh:.1f} kWh)"
-                total_desglose = costo_proy_rd
-                kwh_desglose = proy_kwh
 
-            # Render del velocímetro intacto
-            st.markdown(svg_html, unsafe_allow_html=True)
+        if modo_dial == "sobre_700":
+            if nota_sobre700:
+                st.markdown(limpiar_html(f'<div class="sobre700-note">{nota_sobre700}</div>'), unsafe_allow_html=True)
+            if mostrar_slider_sobre700:
+                st.slider(
+                    f"Ajustar escenario (> {umbral_bts1:.0f} kWh)",
+                    min_value=min_sobre,
+                    max_value=max_sobre,
+                    step=1,
+                    key="sim_sobre_700_kwh",
+                )
 
-            if modo_dial == "sobre_700":
-                if nota_sobre700:
-                    st.markdown(limpiar_html(f'<div class="sobre700-note">{nota_sobre700}</div>'), unsafe_allow_html=True)
-                if mostrar_slider_sobre700:
-                    st.slider(
-                        f"Ajustar escenario (> {umbral_bts1:.0f} kWh)",
-                        min_value=min_sobre,
-                        max_value=max_sobre,
-                        step=1,
-                        key="sim_sobre_700_kwh",
-                    )
-
+        if not en_riesgo_banner:
             st.markdown(
                 limpiar_html(
                     f"""
-                    <div class="mini-strip">
-                      <div class="mini-tile">
-                        <div class="mini-tile-label">Potencia Actual</div>
-                        <div class="mini-tile-val">{pot_kw:.2f} kW</div>
-                      </div>
-                      <div class="mini-tile">
-                        <div class="mini-tile-label">Factor Potencia</div>
-                        <div class="mini-tile-val">{fp_prom:.2f}</div>
-                      </div>
-                      <div class="mini-tile">
-                        <div class="mini-tile-label">Desbalance L1/L2</div>
-                        <div class="mini-tile-val">{desb_pct:.1f}%</div>
-                      </div>
+                    <div class="savings-banner-wide savings-ok">
+                      <span style="font-size:1.45rem;">💰</span>
+                      <span><strong>Ahorro Estimado: RD$ {valor_banner_ahorro:,.2f}</strong> — Evitando el salto tarifario de los {umbral_bts1:.0f} kWh</span>
+                    </div>
+                    """
+                ),
+                unsafe_allow_html=True,
+            )
+        else:
+            st.markdown(
+                limpiar_html(
+                    f"""
+                    <div class="savings-banner-wide savings-risk">
+                      <span style="font-size:1.45rem;">⚠️</span>
+                      <span><strong>Ahorro Potencial: RD$ {valor_banner_ahorro:,.2f}</strong> — Desconectando cargas no esenciales para cerrar bajo {umbral_bts1:.0f} kWh</span>
                     </div>
                     """
                 ),
                 unsafe_allow_html=True,
             )
 
-    # ---- COLUMNA DERECHA: FACTURACIÓN Y AHORRO + RESUMEN DE CALIDAD DE RED Y GABINETE ----
-    with col_der:
-        with st.container(border=True):
-            st.markdown("#### Facturación y Ahorro Estimado")
-            st.markdown(limpiar_html(kpi_html), unsafe_allow_html=True)
+    # ==================== BLOQUE INFERIOR (A LO LARGO): CALIDAD DE ENERGÍA Y FUENTE ACTIVA ====================
+    with st.container(border=True):
+        st.markdown(
+            limpiar_html(
+                """
+                <div class="pq-wide-header">
+                    <div>
+                        <div class="pq-wide-title">⚡ Calidad de Energía y Fuente Activa</div>
+                        <div class="pq-wide-sub">Monitoreo en tiempo real del suministro bifásico (120/240 V · 60 Hz) y estado del gabinete</div>
+                    </div>
+                </div>
+                """
+            ),
+            unsafe_allow_html=True,
+        )
 
-            if desglose_activo:
-                prom_activo = (total_desglose / kwh_desglose) if kwh_desglose > 0 else 0.0
-                with st.expander(f"🧾 Ver desglose del cálculo — {titulo_desglose}", expanded=False):
-                    df_desg = pd.DataFrame(desglose_activo)
-                    st.dataframe(
-                        df_desg,
-                        use_container_width=True,
-                        hide_index=True,
-                        column_config={
-                            "kWh aplicados": st.column_config.NumberColumn(format="%.2f"),
-                            "Tarifa (RD$/kWh)": st.column_config.NumberColumn(format="RD$ %.2f"),
-                            "Subtotal (RD$)": st.column_config.NumberColumn(format="RD$ %.2f"),
-                        },
-                    )
-                    st.caption(
-                        f"Total: **RD$ {total_desglose:,.2f}** ÷ **{kwh_desglose:.1f} kWh** = "
-                        f"precio promedio ponderado de **RD$ {prom_activo:.2f}/kWh**."
-                    )
+        # Indicador luminoso intermitente: Red EDE vs. Inversor
+        if equipo_offline:
+            cls_box_ede, cls_bulb_ede, sub_ede = "offline", "err-on", "Sin reporte"
+            cls_box_inv, cls_bulb_inv, sub_inv = "inactive", "off", "Sin datos"
+        elif fuente_actual == "EDE":
+            cls_box_ede, cls_bulb_ede, sub_ede = "active-ede", "ede-on", "ENCENDIDA · Red Comercial 60 Hz"
+            cls_box_inv, cls_bulb_inv, sub_inv = "inactive", "off", "En espera (Standby)"
+        else:
+            cls_box_ede, cls_bulb_ede, sub_ede = "inactive", "off", "Sin suministro EDE"
+            sub_inv_extra = f" · {kwh_inv:.1f} kWh servidos" if kwh_inv > 0 else " · Respaldo por baterías"
+            cls_box_inv, cls_bulb_inv, sub_inv = "active-inv", "inv-on", f"ACTIVO{sub_inv_extra}"
 
-            if not en_riesgo_banner:
-                st.markdown(
-                    limpiar_html(
-                        f"""
-                        <div class="savings-banner savings-ok">
-                          <span style="font-size:1.35rem;">💰</span>
-                          <span><strong>Ahorro Estimado: RD$ {valor_banner_ahorro:,.2f}</strong> — Evitando el salto tarifario de los {umbral_bts1:.0f} kWh</span>
-                        </div>
-                        """
-                    ),
-                    unsafe_allow_html=True,
-                )
-            else:
-                st.markdown(
-                    limpiar_html(
-                        f"""
-                        <div class="savings-banner savings-risk">
-                          <span style="font-size:1.35rem;">⚠️</span>
-                          <span><strong>Ahorro Potencial: RD$ {valor_banner_ahorro:,.2f}</strong> — Desconectando cargas no esenciales para cerrar bajo {umbral_bts1:.0f} kWh</span>
-                        </div>
-                        """
-                    ),
-                    unsafe_allow_html=True,
-                )
+        # Cálculos clave de calidad de energía para el usuario
+        v_min_ph = min(v_l1, v_l2)
+        v_max_ph = max(v_l1, v_l2)
+        if v_min_ph < 95.0:
+            pq_v_cls, pq_v_bcls, pq_v_btxt = "pq-err", "err", "Voltaje Bajo"
+        elif v_max_ph > 135.0:
+            pq_v_cls, pq_v_bcls, pq_v_btxt = "pq-err", "err", "Sobretensión"
+        elif v_min_ph < 108.0 or v_max_ph > 128.0:
+            pq_v_cls, pq_v_bcls, pq_v_btxt = "pq-warn", "warn", "Precaución"
+        else:
+            pq_v_cls, pq_v_bcls, pq_v_btxt = "", "ok", "Estable"
 
-        with st.container(border=True):
-            st.markdown("#### ⚡ Calidad de Energía y Fuente Activa")
+        if falla_neutro:
+            pq_n_cls, pq_n_bcls, pq_n_btxt = "pq-err", "err", "Neutro Flotante"
+        elif dif_v > 10.0:
+            pq_n_cls, pq_n_bcls, pq_n_btxt = "pq-warn", "warn", "Revisar ΔV"
+        else:
+            pq_n_cls, pq_n_bcls, pq_n_btxt = "", "ok", "Estable"
 
-            # Indicador luminoso intermitente: Red EDE vs. Inversor
-            if equipo_offline:
-                cls_box_ede, cls_bulb_ede, sub_ede = "offline", "err-on", "Sin reporte"
-                cls_box_inv, cls_bulb_inv, sub_inv = "inactive", "off", "Sin datos"
-            elif fuente_actual == "EDE":
-                cls_box_ede, cls_bulb_ede, sub_ede = "active-ede", "ede-on", "ENCENDIDA · 60 Hz"
-                cls_box_inv, cls_bulb_inv, sub_inv = "inactive", "off", "En espera"
-            else:
-                cls_box_ede, cls_bulb_ede, sub_ede = "inactive", "off", "Sin suministro"
-                sub_inv_extra = f" · {kwh_inv:.1f} kWh" if kwh_inv > 0 else ""
-                cls_box_inv, cls_bulb_inv, sub_inv = "active-inv", "inv-on", f"ACTIVO{sub_inv_extra}"
+        if falla_desb:
+            pq_d_cls, pq_d_bcls, pq_d_btxt = "pq-warn", "warn", "Desbalanceado"
+        else:
+            pq_d_cls, pq_d_bcls, pq_d_btxt = "", "ok", "Balance OK"
 
-            # Cálculos clave de calidad de energía para el usuario
-            v_min_ph = min(v_l1, v_l2)
-            v_max_ph = max(v_l1, v_l2)
-            if v_min_ph < 95.0:
-                pq_v_cls, pq_v_bcls, pq_v_btxt = "pq-err", "err", "Voltaje Bajo"
-            elif v_max_ph > 135.0:
-                pq_v_cls, pq_v_bcls, pq_v_btxt = "pq-err", "err", "Sobretensión"
-            elif v_min_ph < 108.0 or v_max_ph > 128.0:
-                pq_v_cls, pq_v_bcls, pq_v_btxt = "pq-warn", "warn", "Precaución"
-            else:
-                pq_v_cls, pq_v_bcls, pq_v_btxt = "", "ok", "Estable"
+        s_aparente_kva = ((v_l1 * i_l1) + (v_l2 * i_l2)) / 1000.0
+        if fp_prom >= 0.90:
+            pq_fp_cls, pq_fp_bcls, pq_fp_btxt = "", "ok", "Óptimo"
+        elif fp_prom >= 0.80:
+            pq_fp_cls, pq_fp_bcls, pq_fp_btxt = "pq-warn", "warn", "Aceptable"
+        else:
+            pq_fp_cls, pq_fp_bcls, pq_fp_btxt = "pq-err", "err", "FP Bajo"
 
-            if falla_neutro:
-                pq_n_cls, pq_n_bcls, pq_n_btxt = "pq-err", "err", "Neutro Flotante"
-            elif dif_v > 10.0:
-                pq_n_cls, pq_n_bcls, pq_n_btxt = "pq-warn", "warn", "Revisar ΔV"
-            else:
-                pq_n_cls, pq_n_bcls, pq_n_btxt = "", "ok", "Estable"
+        if temp_gabinete_c is None:
+            txt_temp = "Sin sensor DS18B20"
+            badge_temp = '<span class="badge-warn">N/D</span>'
+        else:
+            txt_temp = f"{temp_gabinete_c:.1f} °C (límite {temp_alerta_c:.0f} °C)"
+            badge_temp = '<span class="badge-err">Sobrecalentamiento</span>' if falla_temp else '<span class="badge-ok">Normal</span>'
 
-            if falla_desb:
-                pq_d_cls, pq_d_bcls, pq_d_btxt = "pq-warn", "warn", "Desbalanceado"
-            else:
-                pq_d_cls, pq_d_bcls, pq_d_btxt = "", "ok", "Balance OK"
+        cls_g = "led-green-on" if led_verde_on else "led-off"
+        cls_a = "led-amber-on" if led_ambar_on else "led-off"
+        cls_r = "led-red-on" if led_rojo_on else "led-off"
 
-            s_aparente_kva = ((v_l1 * i_l1) + (v_l2 * i_l2)) / 1000.0
-            if fp_prom >= 0.90:
-                pq_fp_cls, pq_fp_bcls, pq_fp_btxt = "", "ok", "Óptimo"
-            elif fp_prom >= 0.80:
-                pq_fp_cls, pq_fp_bcls, pq_fp_btxt = "pq-warn", "warn", "Aceptable"
-            else:
-                pq_fp_cls, pq_fp_bcls, pq_fp_btxt = "pq-err", "err", "FP Bajo"
-
-            if temp_gabinete_c is None:
-                txt_temp = "Sin sensor DS18B20"
-                badge_temp = '<span class="badge-warn">N/D</span>'
-            else:
-                txt_temp = f"{temp_gabinete_c:.1f} °C (límite {temp_alerta_c:.0f} °C)"
-                badge_temp = '<span class="badge-err">Sobrecalentamiento</span>' if falla_temp else '<span class="badge-ok">Normal</span>'
-
-            cls_g = "led-green-on" if led_verde_on else "led-off"
-            cls_a = "led-amber-on" if led_ambar_on else "led-off"
-            cls_r = "led-red-on" if led_rojo_on else "led-off"
-
-            st.markdown(
-                limpiar_html(
-                    f"""
-                    <div class="source-lamp-grid">
-                        <div class="source-lamp-box {cls_box_ede}">
-                            <span class="source-bulb {cls_bulb_ede}"></span>
-                            <div class="source-lamp-text">
-                                <div class="source-lamp-title">⚡ RED EDE</div>
-                                <div class="source-lamp-sub">{sub_ede}</div>
-                            </div>
-                        </div>
-                        <div class="source-lamp-box {cls_box_inv}">
-                            <span class="source-bulb {cls_bulb_inv}"></span>
-                            <div class="source-lamp-text">
-                                <div class="source-lamp-title">🔋 INVERSOR</div>
-                                <div class="source-lamp-sub">{sub_inv}</div>
-                            </div>
+        st.markdown(
+            limpiar_html(
+                f"""
+                <div class="source-lamp-grid">
+                    <div class="source-lamp-box {cls_box_ede}">
+                        <span class="source-bulb {cls_bulb_ede}"></span>
+                        <div class="source-lamp-text">
+                            <div class="source-lamp-title">⚡ RED EDE</div>
+                            <div class="source-lamp-sub">{sub_ede}</div>
                         </div>
                     </div>
-                    <div class="pq-grid">
-                        <div class="pq-card {pq_v_cls}">
-                            <div class="pq-top">
-                                <span class="pq-lbl">Tensión L1 / L2</span>
-                                <span class="pq-badge {pq_v_bcls}">{pq_v_btxt}</span>
-                            </div>
-                            <div class="pq-val">{v_l1:.1f} / {v_l2:.1f} V</div>
-                            <div class="pq-sub">Rango seguro: 95 – 135 V</div>
-                        </div>
-                        <div class="pq-card {pq_n_cls}">
-                            <div class="pq-top">
-                                <span class="pq-lbl">Neutro y ΔV</span>
-                                <span class="pq-badge {pq_n_bcls}">{pq_n_btxt}</span>
-                            </div>
-                            <div class="pq-val">ΔV {dif_v:.1f} V · I<sub>N</sub> {i_neutro:.1f} A</div>
-                            <div class="pq-sub">Asimetría máx.: 18 V</div>
-                        </div>
-                        <div class="pq-card {pq_d_cls}">
-                            <div class="pq-top">
-                                <span class="pq-lbl">Balance Fases</span>
-                                <span class="pq-badge {pq_d_bcls}">{pq_d_btxt}</span>
-                            </div>
-                            <div class="pq-val">{desb_pct:.1f}% desbalance</div>
-                            <div class="pq-sub">L1: {i_l1:.1f} A · L2: {i_l2:.1f} A</div>
-                        </div>
-                        <div class="pq-card {pq_fp_cls}">
-                            <div class="pq-top">
-                                <span class="pq-lbl">Carga y FP</span>
-                                <span class="pq-badge {pq_fp_bcls}">{pq_fp_btxt}</span>
-                            </div>
-                            <div class="pq-val">{pot_kw:.2f} kW · FP {fp_prom:.2f}</div>
-                            <div class="pq-sub">Aparente: {s_aparente_kva:.2f} kVA</div>
+                    <div class="source-lamp-box {cls_box_inv}">
+                        <span class="source-bulb {cls_bulb_inv}"></span>
+                        <div class="source-lamp-text">
+                            <div class="source-lamp-title">🔋 INVERSOR</div>
+                            <div class="source-lamp-sub">{sub_inv}</div>
                         </div>
                     </div>
-                    <div class="diag-row" style="padding:6px 2px;">
+                </div>
+                <div class="pq-grid">
+                    <div class="pq-card {pq_v_cls}">
+                        <div class="pq-top">
+                            <span class="pq-lbl">Tensión L1 / L2</span>
+                            <span class="pq-badge {pq_v_bcls}">{pq_v_btxt}</span>
+                        </div>
+                        <div class="pq-val">{v_l1:.1f} / {v_l2:.1f} V</div>
+                        <div class="pq-sub">Rango seguro: 95 – 135 V</div>
+                    </div>
+                    <div class="pq-card {pq_n_cls}">
+                        <div class="pq-top">
+                            <span class="pq-lbl">Neutro y ΔV</span>
+                            <span class="pq-badge {pq_n_bcls}">{pq_n_btxt}</span>
+                        </div>
+                        <div class="pq-val">ΔV {dif_v:.1f} V · I<sub>N</sub> {i_neutro:.1f} A</div>
+                        <div class="pq-sub">Asimetría máx.: 18 V</div>
+                    </div>
+                    <div class="pq-card {pq_d_cls}">
+                        <div class="pq-top">
+                            <span class="pq-lbl">Balance Fases</span>
+                            <span class="pq-badge {pq_d_bcls}">{pq_d_btxt}</span>
+                        </div>
+                        <div class="pq-val">{desb_pct:.1f}% desbalance</div>
+                        <div class="pq-sub">L1: {i_l1:.1f} A · L2: {i_l2:.1f} A</div>
+                    </div>
+                    <div class="pq-card {pq_fp_cls}">
+                        <div class="pq-top">
+                            <span class="pq-lbl">Carga y FP</span>
+                            <span class="pq-badge {pq_fp_bcls}">{pq_fp_btxt}</span>
+                        </div>
+                        <div class="pq-val">{pot_kw:.2f} kW · FP {fp_prom:.2f}</div>
+                        <div class="pq-sub">Aparente: {s_aparente_kva:.2f} kVA</div>
+                    </div>
+                </div>
+                <div class="pq-footer-bar">
+                    <div class="pq-footer-temp">
                         <span><strong>🌡️ Gabinete (J3)</strong> · {txt_temp}</span>
                         {badge_temp}
                     </div>
-                    <div class="led-bar">
-                        <div class="led-group">
-                            <span class="led-item"><span class="led-dot {cls_g}"></span>Verde</span>
-                            <span class="led-item"><span class="led-dot {cls_a}"></span>Ámbar</span>
-                            <span class="led-item"><span class="led-dot {cls_r}"></span>Rojo</span>
-                        </div>
+                    <div class="led-group">
+                        <span class="led-item"><span class="led-dot {cls_g}"></span>Verde</span>
+                        <span class="led-item"><span class="led-dot {cls_a}"></span>Ámbar</span>
+                        <span class="led-item"><span class="led-dot {cls_r}"></span>Rojo</span>
                         <span class="code-status-pill">{codigo_estado_actual}</span>
                     </div>
-                    """
-                ),
-                unsafe_allow_html=True,
-            )
+                </div>
+                """
+            ),
+            unsafe_allow_html=True,
+        )
 
 
 # ==================== VISTA 1B: HISTORIAL Y HÁBITOS DE CONSUMO ====================
