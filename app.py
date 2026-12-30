@@ -1059,6 +1059,29 @@ CUSTOM_CSS = """
         margin-right: 4px;
     }
 
+    /* Botones de acción en filas de Usuarios Registrados (sin recorte de iconos) */
+    [class*="st-key-adm_btn_"] .stButton > button,
+    [class*="st-key-adm_btn_"] button {
+        padding: 0.40rem 0.25rem !important;
+        min-width: 44px !important;
+        min-height: 40px !important;
+        font-size: 1.08rem !important;
+        line-height: 1.25 !important;
+        display: inline-flex !important;
+        align-items: center !important;
+        justify-content: center !important;
+        overflow: visible !important;
+        white-space: nowrap !important;
+    }
+    [class*="st-key-adm_btn_"] button div,
+    [class*="st-key-adm_btn_"] button p {
+        overflow: visible !important;
+        text-overflow: clip !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        line-height: 1.25 !important;
+    }
+
     /* Tabla estilizada de Auditoría / Historial de Accesos (encabezado azul marino) */
     .audit-table-wrap {
         width: 100%;
@@ -5789,14 +5812,14 @@ def vista_administrador() -> None:
         with top_r:
             mostrar_claves = st.checkbox("👁️ Mostrar contraseñas", value=False, key="adm_chk_ver_pass")
 
-        # Cabecera de columnas limpia
-        h_cols = st.columns([1.05, 1.95, 1.25, 1.05, 0.48, 0.48, 0.52, 0.48], gap="small")
+        # Cabecera de columnas limpia (columnas amplias para botones sin recorte)
+        h_cols = st.columns([0.92, 1.65, 1.05, 0.90, 0.72, 0.72, 0.72, 0.52], gap="small")
         hdr_specs = [
             "USUARIO", "NOMBRE COMPLETO", "CONTRASEÑA", "ROL",
-            "✏️", "🔑", "🛡️", "🗑️",
+            "EDITAR", "CLAVE", "PERMISOS", "🗑️",
         ]
         for hc, htxt in zip(h_cols, hdr_specs):
-            align_c = "center" if htxt in ("✏️", "🔑", "🛡️", "🗑️") else "left"
+            align_c = "center" if htxt in ("EDITAR", "CLAVE", "PERMISOS", "🗑️") else "left"
             hc.markdown(
                 f'<div class="admin-tbl-hdr" style="text-align:{align_c};">{htxt}</div>',
                 unsafe_allow_html=True,
@@ -5824,7 +5847,7 @@ def vista_administrador() -> None:
 
             with st.container(border=True):
                 c1, c2, c3, c4, c5, c6, c7, c8 = st.columns(
-                    [1.05, 1.95, 1.25, 1.05, 0.48, 0.48, 0.52, 0.48], gap="small"
+                    [0.92, 1.65, 1.05, 0.90, 0.72, 0.72, 0.72, 0.52], gap="small"
                 )
                 with c1:
                     st.markdown(f'<span class="admin-user-chip">{usr_esc}</span>', unsafe_allow_html=True)
@@ -6206,40 +6229,12 @@ def vista_administrador() -> None:
             st.toast("Permisos predeterminados actualizados.")
             st.rerun()
 
-    # ==================== BLOQUE 3: FILTROS + HISTORIAL DE ACCESOS (AUDITORÍA) ====================
-    st.markdown("<div style='height:6px;'></div>", unsafe_allow_html=True)
-    usrs_hist_disp = ["Todos"] + sorted({str(h.get("usuario", "")) for h in hist_ses if h.get("usuario")})
-    fc1, fc2, fc3 = st.columns([1.25, 1.0, 0.95], gap="small")
-    with fc1:
-        sel_u_h = st.selectbox("Filtrar por usuario", usrs_hist_disp, key="adm_filt_ses_usr")
-    with fc2:
-        lim_hist = st.selectbox("Mostrar últimos", [25, 50, 100, 250, 500], index=2, key="adm_filt_ses_lim")
-    with fc3:
-        st.markdown("<div style='height:27px;'></div>", unsafe_allow_html=True)
-        if hasattr(st, "popover"):
-            with st.popover("🧹 Limpiar historial", use_container_width=True):
-                st.caption("Esta acción borrará todos los registros de auditoría guardados.")
-                if st.button("Confirmar limpieza", key="adm_btn_clr_confirm", type="primary", use_container_width=True):
-                    hist_ses.clear()
-                    guardar_historial_sesiones(hist_ses)
-                    st.session_state["historial_sesiones"] = hist_ses
-                    st.toast("Historial de accesos limpiado.")
-                    st.rerun()
-        else:
-            if st.button("🧹 Limpiar historial", key="adm_btn_clr_fallback", use_container_width=True):
-                hist_ses.clear()
-                guardar_historial_sesiones(hist_ses)
-                st.session_state["historial_sesiones"] = hist_ses
-                st.rerun()
-
-    hist_filtrado = [
-        h for h in hist_ses
-        if (sel_u_h == "Todos" or str(h.get("usuario", "")) == sel_u_h)
-    ][: int(lim_hist)]
+    # ==================== BLOQUE 3: HISTORIAL DE ACCESOS (AUDITORÍA) ====================
+    hist_filtrado = list(hist_ses[:100])
 
     with st.expander(f"📜 Historial de Accesos (Auditoría — últimos {len(hist_filtrado)})", expanded=True):
         if not hist_filtrado:
-            st.info("Aún no hay accesos registrados para el filtro seleccionado.")
+            st.info("Aún no hay accesos registrados en el historial.")
         else:
             filas_html_aud = []
             filas_excel_aud = []
