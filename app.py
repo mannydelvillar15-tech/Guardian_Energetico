@@ -676,36 +676,36 @@ CUSTOM_CSS = """
         letter-spacing: -0.01em;
     }
 
-    /* Pantalla de Acceso Compacta (Login / Crear Cuenta / Recuperar) sin scroll */
+    /* Pantalla de Acceso Equilibrada (Login / Crear Cuenta / Recuperar) */
     .auth-brand-card {
         background: linear-gradient(160deg, #FFFFFF 0%, #EFF6FF 65%, #ECFEFF 100%);
         border: 1px solid #DBEAFE;
         border-radius: 18px;
-        padding: 26px 20px;
+        padding: 34px 24px;
         text-align: center;
         box-shadow: 0 6px 22px rgba(15, 23, 42, 0.06);
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        min-height: 330px;
+        min-height: 380px;
     }
     .auth-logo-img {
         width: 100%;
-        max-width: 195px;
+        max-width: 210px;
         height: auto;
         display: block;
-        margin: 0 auto 10px auto;
+        margin: 0 auto 12px auto;
     }
     .auth-divider {
-        width: 58px;
+        width: 62px;
         height: 3.5px;
         border-radius: 999px;
         background: linear-gradient(90deg, #0F172A 0%, #2563EB 55%, #10B981 100%);
-        margin: 2px auto 10px auto;
+        margin: 4px auto 12px auto;
     }
     .auth-app-name {
-        font-size: 1.42rem;
+        font-size: 1.48rem;
         font-weight: 800;
         color: #0F172A;
         letter-spacing: -0.02em;
@@ -713,24 +713,24 @@ CUSTOM_CSS = """
         margin: 0;
     }
     .auth-app-sub {
-        font-size: 0.80rem;
+        font-size: 0.84rem;
         font-weight: 600;
         color: #475569;
-        margin-top: 5px;
+        margin-top: 6px;
         margin-bottom: 0;
     }
     .auth-form-title {
-        font-size: 1.16rem;
+        font-size: 1.24rem;
         font-weight: 800;
         color: #0F172A;
-        margin: 2px 0 2px 0;
-        line-height: 1.2;
+        margin: 6px 0 3px 0;
+        line-height: 1.25;
     }
     .auth-form-sub {
-        font-size: 0.80rem;
+        font-size: 0.84rem;
         color: #64748B;
         margin: 0 0 8px 0;
-        line-height: 1.3;
+        line-height: 1.35;
     }
     @media (max-width: 768px) {
         .auth-brand-card {
@@ -2468,29 +2468,29 @@ inicializar_estado()
 AUTH_COMPACT_CSS = """
 <style>
     .block-container {
-        padding-top: 1.55rem !important;
-        padding-bottom: 0.6rem !important;
-        max-width: 940px !important;
+        padding-top: 4.9rem !important;
+        padding-bottom: 1.4rem !important;
+        max-width: 960px !important;
     }
     div[data-testid="stVerticalBlock"] {
-        gap: 0.48rem !important;
+        gap: 0.78rem !important;
     }
     div[data-testid="stVerticalBlockBorderWrapper"] {
-        padding: 0.85rem 1.05rem !important;
+        padding: 1.30rem 1.45rem !important;
     }
     .stTextInput label, .stSelectbox label {
-        font-size: 0.80rem !important;
+        font-size: 0.84rem !important;
         font-weight: 600 !important;
-        margin-bottom: 2px !important;
+        margin-bottom: 4px !important;
         min-height: 0 !important;
     }
     .stTextInput input, .stSelectbox div[data-baseweb="select"] > div {
-        min-height: 36px !important;
-        font-size: 0.88rem !important;
+        min-height: 39px !important;
+        font-size: 0.90rem !important;
     }
     .block-container .stButton > button {
-        padding: 0.44rem 0.65rem !important;
-        font-size: 0.84rem !important;
+        padding: 0.50rem 0.85rem !important;
+        font-size: 0.88rem !important;
         border-radius: 10px !important;
     }
 </style>
@@ -2523,7 +2523,7 @@ def _activar_sesion_usuario(datos_usuario: dict) -> None:
 def renderizar_login() -> None:
     st.markdown(AUTH_COMPACT_CSS, unsafe_allow_html=True)
 
-    col_logo, col_form = st.columns([0.92, 1.28], gap="medium")
+    col_logo, col_form = st.columns([0.92, 1.28], gap="large")
 
     # ---- COLUMNA IZQUIERDA: LOGO ENERGY & CONTROL + NOMBRE "GUARDIÁN ENERGÉTICO" DEBAJO ----
     with col_logo:
@@ -2546,15 +2546,18 @@ def renderizar_login() -> None:
                 modo_acceso = "login"
                 st.session_state["modo_acceso"] = "login"
 
-            t1, t2, t3 = st.columns(3, gap="small")
+            t1, t2 = st.columns(2, gap="small")
             with t1:
                 if st.button(
-                    "🔐 Entrar",
+                    "🔐 Iniciar Sesión",
                     key="btn_auth_tab_login",
                     type="primary" if modo_acceso == "login" else "secondary",
                     use_container_width=True,
                 ):
                     st.session_state["modo_acceso"] = "login"
+                    st.session_state["rec_email_objetivo"] = ""
+                    st.session_state["rec_username_objetivo"] = ""
+                    st.session_state["rec_codigo_generado"] = ""
                     st.rerun()
             with t2:
                 if st.button(
@@ -2564,15 +2567,9 @@ def renderizar_login() -> None:
                     use_container_width=True,
                 ):
                     st.session_state["modo_acceso"] = "registro"
-                    st.rerun()
-            with t3:
-                if st.button(
-                    "🔑 Recuperar",
-                    key="btn_auth_tab_recuperar",
-                    type="primary" if modo_acceso == "recuperar" else "secondary",
-                    use_container_width=True,
-                ):
-                    st.session_state["modo_acceso"] = "recuperar"
+                    st.session_state["rec_email_objetivo"] = ""
+                    st.session_state["rec_username_objetivo"] = ""
+                    st.session_state["rec_codigo_generado"] = ""
                     st.rerun()
 
             cuentas = st.session_state.get("usuarios_registrados") or cargar_usuarios_locales()
@@ -2720,6 +2717,9 @@ def renderizar_login() -> None:
                             st.rerun()
                         else:
                             st.error("No encontramos una cuenta con ese usuario o correo electrónico.")
+                    if st.button("← Volver a Iniciar Sesión", key="btn_rec_volver_login", use_container_width=True):
+                        st.session_state["modo_acceso"] = "login"
+                        st.rerun()
                 else:
                     rec_usr_lbl = st.session_state.get("rec_username_objetivo", rec_email_obj)
                     st.info(
