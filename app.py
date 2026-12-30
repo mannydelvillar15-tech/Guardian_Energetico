@@ -1,0 +1,3870 @@
+import io
+import math
+import os
+from datetime import datetime, timedelta, timezone
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+from supabase import Client, create_client
+
+st.set_page_config(
+    page_title="Guardián Energético RD v2.0",
+    page_icon="⚡",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+
+def limpiar_html(html: str) -> str:
+    """Elimina sangrías y líneas vacías para evitar que Markdown interprete HTML/SVG como bloque de código."""
+    return " ".join(linea.strip() for linea in html.splitlines() if linea.strip())
+
+
+# ==================== ESTILOS CSS MODERNOS (RESPONSIVE MÓVIL + PC) ====================
+CUSTOM_CSS = """
+<style>
+    /* Fondo general y espacio superior suficiente para no quedar debajo de la barra Deploy */
+    .stApp {
+        background-color: #F4F7FB;
+    }
+    .block-container {
+        padding-top: 3.1rem;
+        padding-bottom: 2.2rem;
+        max-width: 1220px;
+    }
+
+    /* Tarjetas nativas de Streamlit (st.container(border=True)) con acabado blanco limpio */
+    div[data-testid="stVerticalBlockBorderWrapper"] {
+        background-color: #FFFFFF;
+        border-radius: 18px;
+        border: 1px solid #E2E8F0;
+        box-shadow: 0 4px 16px rgba(15, 23, 42, 0.04);
+    }
+
+    /* Sidebar moderna oscura/profesional */
+    section[data-testid="stSidebar"] {
+        background: linear-gradient(180deg, #0F172A 0%, #1E293B 100%);
+        border-right: 1px solid #334155;
+    }
+    section[data-testid="stSidebar"] * {
+        color: #E2E8F0;
+    }
+    section[data-testid="stSidebar"] code {
+        background-color: rgba(15, 23, 42, 0.85) !important;
+        color: #38BDF8 !important;
+        border: 1px solid rgba(56, 189, 248, 0.35);
+        padding: 2px 7px;
+        border-radius: 6px;
+        font-weight: 600;
+    }
+    section[data-testid="stSidebar"] .stButton > button {
+        width: 100%;
+        border-radius: 10px;
+        border: 1px solid rgba(148, 163, 184, 0.22);
+        background-color: rgba(30, 41, 59, 0.65);
+        color: #F8FAFC;
+        font-weight: 500;
+        text-align: left;
+        padding: 0.5rem 0.85rem;
+        transition: all 0.18s ease;
+    }
+    section[data-testid="stSidebar"] .stButton > button:hover {
+        background-color: rgba(56, 189, 248, 0.16);
+        border-color: #38BDF8;
+        color: #FFFFFF;
+    }
+    section[data-testid="stSidebar"] .stButton > button[kind="primary"] {
+        background: linear-gradient(90deg, #2563EB 0%, #0EA5E9 100%);
+        border: none;
+        color: #FFFFFF;
+        font-weight: 600;
+        box-shadow: 0 4px 12px rgba(14, 165, 233, 0.30);
+    }
+
+    /* Banner superior de estado (estilo app móvil) */
+    .status-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 12px 18px;
+        border-radius: 14px;
+        font-weight: 600;
+        font-size: 0.94rem;
+        margin-bottom: 16px;
+        border: 1px solid transparent;
+    }
+    .status-ok {
+        background: #ECFDF5;
+        color: #065F46;
+        border-color: #A7F3D0;
+    }
+    .status-warn {
+        background: #FFFBEB;
+        color: #92400E;
+        border-color: #FDE68A;
+    }
+    .status-danger {
+        background: #FEF2F2;
+        color: #991B1B;
+        border-color: #FECACA;
+    }
+    .status-pill {
+        font-size: 0.82rem;
+        font-weight: 600;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.78);
+    }
+
+    /* Botones selectores modernos en el área principal (sustituyen radio buttons simples) */
+    .block-container .stButton > button {
+        border-radius: 12px;
+        border: 1.5px solid #CBD5E1;
+        background-color: #F8FAFC;
+        color: #1E293B;
+        font-weight: 600;
+        font-size: 0.88rem;
+        padding: 0.55rem 0.85rem;
+        box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+        transition: all 0.18s ease;
+        white-space: normal;
+        line-height: 1.25;
+    }
+    .block-container .stButton > button:hover {
+        border-color: #2563EB;
+        background-color: #EFF6FF;
+        color: #1D4ED8;
+        box-shadow: 0 3px 10px rgba(37, 99, 235, 0.14);
+    }
+    .block-container .stButton > button[kind="primary"] {
+        background: linear-gradient(90deg, #2563EB 0%, #0EA5E9 100%);
+        border: 1.5px solid transparent;
+        color: #FFFFFF;
+        box-shadow: 0 4px 12px rgba(37, 99, 235, 0.28);
+    }
+    .block-container .stButton > button[kind="primary"]:hover {
+        background: linear-gradient(90deg, #1D4ED8 0%, #0284C7 100%);
+        color: #FFFFFF;
+    }
+    /* Acento visual distintivo para el botón Proyección > 700 kWh */
+    .st-key-btn_dial_sobre_700 button[kind="secondary"],
+    .st-key-btn_dial_sobre_700 button[data-testid="stBaseButton-secondary"] {
+        border-color: #FCA5A5;
+        background-color: #FEF2F2;
+        color: #B91C1C;
+    }
+    .st-key-btn_dial_sobre_700 button[kind="secondary"]:hover,
+    .st-key-btn_dial_sobre_700 button[data-testid="stBaseButton-secondary"]:hover {
+        border-color: #DC2626;
+        background-color: #FEE2E2;
+        color: #991B1B;
+        box-shadow: 0 3px 10px rgba(220, 38, 38, 0.16);
+    }
+    .st-key-btn_dial_sobre_700 button[kind="primary"],
+    .st-key-btn_dial_sobre_700 button[data-testid="stBaseButton-primary"] {
+        background: linear-gradient(90deg, #DC2626 0%, #EA580C 100%);
+        border: 1.5px solid transparent;
+        color: #FFFFFF;
+        box-shadow: 0 4px 12px rgba(220, 38, 38, 0.30);
+    }
+    .st-key-btn_dial_sobre_700 button[kind="primary"]:hover,
+    .st-key-btn_dial_sobre_700 button[data-testid="stBaseButton-primary"]:hover {
+        background: linear-gradient(90deg, #B91C1C 0%, #C2410C 100%);
+        color: #FFFFFF;
+    }
+    .dial-selector-hint {
+        font-size: 0.76rem;
+        font-weight: 700;
+        color: #64748B;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        margin-bottom: 6px;
+    }
+    .sobre700-note {
+        font-size: 0.80rem;
+        color: #991B1B;
+        background: #FEF2F2;
+        border: 1px dashed #FCA5A5;
+        border-radius: 10px;
+        padding: 7px 11px;
+        margin-top: -2px;
+        margin-bottom: 10px;
+        text-align: center;
+        font-weight: 600;
+    }
+
+    /* Tarjetas KPI sin truncamiento de cifras */
+    .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px;
+        margin-top: 6px;
+        margin-bottom: 12px;
+    }
+    .kpi-single {
+        display: grid;
+        grid-template-columns: 1fr;
+        margin-top: 6px;
+        margin-bottom: 12px;
+    }
+    @media (max-width: 640px) {
+        .kpi-grid {
+            grid-template-columns: 1fr;
+        }
+    }
+    .kpi-box {
+        background: #F8FAFC;
+        border: 1px solid #E2E8F0;
+        border-radius: 16px;
+        padding: 15px 12px;
+        text-align: center;
+    }
+    .kpi-box.highlight-ok {
+        background: #F0FDF4;
+        border-color: #BBF7D0;
+    }
+    .kpi-box.highlight-danger {
+        background: #FEF2F2;
+        border-color: #FECACA;
+    }
+    .kpi-label {
+        font-size: 0.84rem;
+        font-weight: 600;
+        color: #475569;
+        margin-bottom: 6px;
+    }
+    .kpi-value {
+        font-size: clamp(1.32rem, 2.1vw, 1.80rem);
+        font-weight: 800;
+        color: #0F172A;
+        letter-spacing: -0.02em;
+        line-height: 1.15;
+        white-space: nowrap;
+    }
+    .kpi-sub {
+        font-size: 0.82rem;
+        color: #64748B;
+        margin-top: 5px;
+        font-weight: 500;
+    }
+
+    /* Tira de 4 indicadores para la vista Red Eléctrica */
+    .grid-kpi-4 {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 12px;
+        margin-bottom: 14px;
+    }
+    @media (max-width: 768px) {
+        .grid-kpi-4 {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+    }
+    .grid-tile {
+        background: #FFFFFF;
+        border: 1px solid #E2E8F0;
+        border-radius: 14px;
+        padding: 14px 12px;
+        text-align: center;
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.03);
+    }
+    .grid-tile-label {
+        font-size: 0.75rem;
+        color: #64748B;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+    }
+    .grid-tile-val {
+        font-size: 1.32rem;
+        font-weight: 800;
+        color: #0F172A;
+        margin-top: 4px;
+    }
+    .grid-tile-sub {
+        font-size: 0.78rem;
+        color: #64748B;
+        margin-top: 3px;
+        font-weight: 600;
+    }
+
+        /* Tira secundaria compacta de métricas técnicas */
+    .mini-strip {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 10px;
+        margin-bottom: 12px;
+    }
+    .mini-tile {
+        background: #F8FAFC;
+        border: 1px solid #E2E8F0;
+        border-radius: 12px;
+        padding: 10px 10px;
+        text-align: center;
+    }
+    .mini-tile-label {
+        font-size: 0.72rem;
+        color: #64748B;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+    }
+    .mini-tile-val {
+        font-size: 1.05rem;
+        font-weight: 700;
+        color: #0F172A;
+        margin-top: 2px;
+    }
+
+    /* Banner inferior de Ahorro Estimado */
+    .savings-banner {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 13px 15px;
+        border-radius: 14px;
+        margin-top: 6px;
+        font-size: 0.90rem;
+        font-weight: 500;
+    }
+    .savings-ok {
+        background: #EFF6FF;
+        border: 1px solid #BFDBFE;
+        color: #1E3A8A;
+    }
+    .savings-risk {
+        background: #FFF7ED;
+        border: 1px solid #FED7AA;
+        color: #9A3412;
+    }
+
+    /* Fila de circuito en Control de Circuitos */
+    .circuit-title {
+        font-weight: 700;
+        color: #0F172A;
+        font-size: 0.95rem;
+        margin-bottom: 1px;
+    }
+    .circuit-sub-on {
+        font-size: 0.82rem;
+        font-weight: 600;
+        color: #15803D;
+    }
+    .circuit-sub-off {
+        font-size: 0.82rem;
+        font-weight: 600;
+        color: #64748B;
+    }
+    .circuit-sub-fault {
+        font-size: 0.82rem;
+        font-weight: 700;
+        color: #B91C1C;
+    }
+
+    /* Diagnóstico compacto */
+    .diag-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 9px 0;
+        border-bottom: 1px solid #F1F5F9;
+        font-size: 0.91rem;
+    }
+    .diag-row:last-child {
+        border-bottom: none;
+    }
+    .badge-ok {
+        background: #DCFCE7; color: #166534;
+        padding: 3px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 700;
+    }
+    .badge-warn {
+        background: #FEF3C7; color: #92400E;
+        padding: 3px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 700;
+    }
+    .badge-err {
+        background: #FEE2E2; color: #991B1B;
+        padding: 3px 10px; border-radius: 999px; font-size: 0.78rem; font-weight: 700;
+    }
+
+    /* Estilos para la Tabla de Referencia de Tarifas BTS-1 */
+    .tariff-table-wrap {
+        width: 100%;
+        overflow-x: auto;
+        margin-top: 6px;
+    }
+    .tariff-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 0.96rem;
+        color: #0F172A;
+        background: #FFFFFF;
+    }
+    .tariff-table thead th {
+        text-align: left;
+        font-weight: 700;
+        color: #0F172A;
+        padding: 13px 14px;
+        border-bottom: 1.5px solid #CBD5E1;
+        white-space: nowrap;
+        font-size: 0.94rem;
+    }
+    .tariff-table thead th.active-col-hdr {
+        background: #EFF6FF;
+        color: #1D4ED8;
+        border-bottom: 2px solid #2563EB;
+        border-radius: 10px 10px 0 0;
+    }
+    .tariff-table tbody td {
+        padding: 14px 14px;
+        border-bottom: 1px solid #E2E8F0;
+        vertical-align: middle;
+        white-space: nowrap;
+    }
+    .tariff-table tbody tr:last-child td {
+        border-bottom: 1px solid #E2E8F0;
+    }
+    .tariff-table tbody td.tramo-col {
+        font-weight: 700;
+        color: #0F172A;
+    }
+    .tariff-table tbody td.tramo-col .tramo-note {
+        font-weight: 400;
+        font-style: italic;
+        color: #334155;
+        font-size: 0.89rem;
+    }
+    .tariff-table tbody td.active-col-cell {
+        background: #F0F7FF;
+        color: #1E3A8A;
+        font-weight: 700;
+    }
+    .tariff-table tbody tr.active-tier-row td.tramo-col {
+        box-shadow: inset 4px 0 0 #2563EB;
+    }
+    .tariff-table tbody tr.active-tier-row td {
+        background: #F8FAFC;
+    }
+    .tariff-table tbody tr.active-tier-row td.active-col-cell {
+        background: #DBEAFE;
+    }
+    .badge-active-dist {
+        display: inline-block;
+        margin-left: 6px;
+        padding: 2px 8px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        border-radius: 999px;
+        background: #2563EB;
+        color: #FFFFFF;
+        vertical-align: middle;
+    }
+    .badge-tier-now {
+        display: inline-block;
+        margin-left: 8px;
+        padding: 2px 8px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        border-radius: 999px;
+        background: #E0F2FE;
+        color: #0369A1;
+        vertical-align: middle;
+    }
+    .tariff-note-box {
+        margin-top: 14px;
+        padding: 12px 14px;
+        border-radius: 12px;
+        background: #F8FAFC;
+        border: 1px solid #E2E8F0;
+        color: #1E293B;
+        font-style: italic;
+        font-size: 0.91rem;
+        line-height: 1.45;
+    }
+    .tariff-meta-pill {
+        display: inline-block;
+        padding: 4px 10px;
+        border-radius: 999px;
+        background: #EFF6FF;
+        color: #1D4ED8;
+        border: 1px solid #BFDBFE;
+        font-size: 0.78rem;
+        font-weight: 700;
+        margin-bottom: 10px;
+    }
+
+    /* Estilos para la vista Historial y Hábitos de Consumo */
+    .source-pill-demo {
+        display: inline-block;
+        padding: 4px 11px;
+        border-radius: 999px;
+        background: #EFF6FF;
+        color: #1D4ED8;
+        border: 1px solid #BFDBFE;
+        font-size: 0.78rem;
+        font-weight: 700;
+        margin-bottom: 10px;
+    }
+    .source-pill-live {
+        display: inline-block;
+        padding: 4px 11px;
+        border-radius: 999px;
+        background: #ECFDF5;
+        color: #065F46;
+        border: 1px solid #A7F3D0;
+        font-size: 0.78rem;
+        font-weight: 700;
+        margin-bottom: 10px;
+    }
+    .habitos-legend {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+        margin-top: 8px;
+        padding: 0 6px;
+    }
+    .habitos-legend-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        font-size: 0.90rem;
+        color: #475569;
+    }
+    .habitos-legend-left {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+    }
+    .habitos-dot {
+        width: 12px;
+        height: 12px;
+        border-radius: 999px;
+        flex-shrink: 0;
+        display: inline-block;
+    }
+    .habitos-val {
+        font-weight: 700;
+        color: #0F172A;
+        white-space: nowrap;
+        font-size: 0.88rem;
+    }
+    .habitos-footer {
+        margin-top: 14px;
+        padding-top: 12px;
+        border-top: 1px solid #E2E8F0;
+        text-align: center;
+        font-size: 0.88rem;
+        font-weight: 700;
+        color: #334155;
+    }
+    .hist-legend {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 12px 18px;
+        margin-top: 8px;
+        padding: 10px 14px;
+        border-radius: 10px;
+        background: #F8FAFC;
+        border: 1px solid #E2E8F0;
+        font-size: 0.84rem;
+        font-weight: 600;
+        color: #475569;
+    }
+    .hist-legend-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        white-space: nowrap;
+    }
+    .hist-swatch {
+        width: 12px;
+        height: 12px;
+        border-radius: 3px;
+        display: inline-block;
+    }
+    .habitos-kpi-2x2 {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        margin-bottom: 12px;
+    }
+    @media (max-width: 640px) {
+        .habitos-kpi-2x2 {
+            grid-template-columns: 1fr;
+        }
+    }
+
+    /* Pilotos LED físicos de puerta (J4) y estados 24/7 */
+    .led-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 10px;
+        padding: 10px 12px;
+        border-radius: 12px;
+        background: #F8FAFC;
+        border: 1px solid #E2E8F0;
+        margin-top: 8px;
+    }
+    .led-group {
+        display: inline-flex;
+        align-items: center;
+        gap: 14px;
+    }
+    .led-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 0.80rem;
+        font-weight: 700;
+        color: #334155;
+    }
+    .led-dot {
+        width: 12px;
+        height: 12px;
+        border-radius: 999px;
+        display: inline-block;
+        border: 1px solid rgba(15, 23, 42, 0.15);
+    }
+    .led-green-on  { background: #22C55E; box-shadow: 0 0 8px rgba(34, 197, 94, 0.75); }
+    .led-amber-on  { background: #F59E0B; box-shadow: 0 0 8px rgba(245, 158, 11, 0.75); }
+    .led-red-on    { background: #EF4444; box-shadow: 0 0 8px rgba(239, 68, 68, 0.80); }
+    .led-off       { background: #CBD5E1; opacity: 0.45; }
+    .code-status-pill {
+        font-family: monospace;
+        font-size: 0.76rem;
+        font-weight: 700;
+        padding: 3px 9px;
+        border-radius: 999px;
+        background: #E2E8F0;
+        color: #0F172A;
+    }
+    .badge-pending {
+        display: inline-block;
+        margin-left: 6px;
+        padding: 2px 7px;
+        border-radius: 999px;
+        background: #FEF3C7;
+        color: #92400E;
+        font-size: 0.72rem;
+        font-weight: 700;
+        vertical-align: middle;
+    }
+    .status-offline {
+        background: #FEF2F2;
+        color: #7F1D1D;
+        border-color: #F87171;
+    }
+
+    /* Títulos centrados de tarjetas */
+    .card-title-center {
+        text-align: center !important;
+        font-size: 1.28rem !important;
+        font-weight: 700 !important;
+        color: #0F172A !important;
+        margin: 2px 0 14px 0 !important;
+        letter-spacing: -0.01em;
+    }
+
+    footer {visibility: hidden;}
+</style>
+"""
+st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
+
+
+# ==================== LOGO SVG CORPORATIVO ====================
+def obtener_logo_svg(modo_oscuro: bool = True) -> str:
+    txt_main = "#F8FAFC" if modo_oscuro else "#0F172A"
+    txt_sub = "#94A3B8" if modo_oscuro else "#475569"
+    html = f"""
+    <div style="display:flex; align-items:center; gap:11px; padding:2px 2px 10px 2px;">
+      <svg width="44" height="44" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="geShield" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#2563EB"/>
+            <stop offset="100%" stop-color="#06B6D4"/>
+          </linearGradient>
+          <linearGradient id="geBolt" x1="24" y1="14" x2="40" y2="50" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stop-color="#FEF08A"/>
+            <stop offset="100%" stop-color="#F59E0B"/>
+          </linearGradient>
+        </defs>
+        <path d="M32 4L54 13V30C54 45.2 44.6 56.5 32 60C19.4 56.5 10 45.2 10 30V13L32 4Z"
+              fill="url(#geShield)" stroke="#38BDF8" stroke-width="2"/>
+        <path d="M35.5 14L20.5 34.5H31.5L28.5 50L43.5 29.5H32.5L35.5 14Z"
+              fill="url(#geBolt)"/>
+      </svg>
+      <div style="line-height:1.15;">
+        <div style="font-size:1.02rem; font-weight:800; color:{txt_main}; letter-spacing:0.01em;">
+          GUARDIÁN ENERGÉTICO
+        </div>
+        <div style="font-size:0.72rem; font-weight:600; color:{txt_sub}; margin-top:2px;">
+          RD · CONTROL BTS1 v2.0
+        </div>
+      </div>
+    </div>
+    """
+    return limpiar_html(html)
+
+
+# ==================== VELOCÍMETRO SVG DE AGUJA (ESTILO APP MÓVIL) ====================
+def _punto_arco(cx: float, cy: float, r: float, ang_deg: float) -> tuple[float, float]:
+    rad = math.radians(ang_deg)
+    return cx + r * math.cos(rad), cy + r * math.sin(rad)
+
+
+def _path_arco(cx: float, cy: float, r: float, v1: float, v2: float, vmax: float = 850.0) -> str:
+    a1 = 145.0 + (v1 / vmax) * 250.0
+    a2 = 145.0 + (v2 / vmax) * 250.0
+    x1, y1 = _punto_arco(cx, cy, r, a1)
+    x2, y2 = _punto_arco(cx, cy, r, a2)
+    large_arc = 1 if (a2 - a1) > 180 else 0
+    return f"M {x1:.2f} {y1:.2f} A {r:.2f} {r:.2f} 0 {large_arc} 1 {x2:.2f} {y2:.2f}"
+
+
+def generar_svg_velocimetro(
+    valor_kwh: float,
+    titulo_linea1: str = "Proyección de Cierre",
+    titulo_linea2: str = "de Mes (kWh)",
+    subtitulo_pie: str = "",
+) -> str:
+    cx, cy = 190.0, 174.0
+    r_outer = 130.0
+    vmax = 850.0
+    val_clamp = max(0.0, min(vmax, valor_kwh))
+
+    segmentos = [
+        (0, 425, "#2575B8"),
+        (425, 520, "#1D8FA3"),
+        (520, 650, "#EAB308"),
+        (650, 700, "#F59E0B"),
+        (700, 850, "#DC2626"),
+    ]
+    arcos_svg = []
+    for v1, v2, color in segmentos:
+        arcos_svg.append(
+            f'<path d="{_path_arco(cx, cy, r_outer, v1, v2, vmax)}" '
+            f'fill="none" stroke="{color}" stroke-width="22" stroke-linecap="butt"/>'
+        )
+
+    arcos_svg.append(
+        f'<path d="{_path_arco(cx, cy, r_outer - 22, 600, 700, vmax)}" '
+        f'fill="none" stroke="#FDE68A" stroke-width="18" opacity="0.65"/>'
+    )
+
+    marcas_svg = []
+    for v in range(0, 851, 50):
+        ang = 145.0 + (v / vmax) * 250.0
+        x_out, y_out = _punto_arco(cx, cy, r_outer + 11, ang)
+        x_in, y_in = _punto_arco(cx, cy, r_outer - 11, ang)
+        stroke_c = "#FFFFFF" if v % 100 == 0 else "rgba(255,255,255,0.65)"
+        stroke_w = "2.2" if v % 100 == 0 else "1.3"
+        marcas_svg.append(
+            f'<line x1="{x_in:.1f}" y1="{y_in:.1f}" x2="{x_out:.1f}" y2="{y_out:.1f}" '
+            f'stroke="{stroke_c}" stroke-width="{stroke_w}"/>'
+        )
+        lx, ly = _punto_arco(cx, cy, r_outer - 27, ang)
+        peso = "700" if v in (0, 700, 850) else "600"
+        col_txt = "#B91C1C" if v >= 700 else "#334155"
+        marcas_svg.append(
+            f'<text x="{lx:.1f}" y="{ly + 4:.1f}" text-anchor="middle" '
+            f'font-size="11.5" font-weight="{peso}" fill="{col_txt}" '
+            f'font-family="Inter, system-ui, sans-serif">{v}</text>'
+        )
+
+    ang_aguja = 145.0 + (val_clamp / vmax) * 250.0
+    nx, ny = _punto_arco(cx, cy, r_outer - 20, ang_aguja)
+    bx, by = _punto_arco(cx, cy, -22, ang_aguja)
+    px1, py1 = _punto_arco(cx, cy, 6.5, ang_aguja + 90)
+    px2, py2 = _punto_arco(cx, cy, 6.5, ang_aguja - 90)
+
+    color_val = "#DC2626" if valor_kwh > 700 else ("#B45309" if valor_kwh >= 600 else "#0F172A")
+
+    partes = [
+        '<div style="display:flex; justify-content:center; width:100%;">',
+        '<svg viewBox="0 0 380 284" style="width:100%; max-width:395px; height:auto;" xmlns="http://www.w3.org/2000/svg">',
+        f'<path d="{_path_arco(cx, cy, r_outer + 15, 0, 850, vmax)}" fill="none" stroke="#E2E8F0" stroke-width="3" stroke-linecap="round"/>',
+        "".join(arcos_svg),
+        "".join(marcas_svg),
+        f'<text x="{cx}" y="{cy - 44}" text-anchor="middle" font-size="13.5" font-weight="700" fill="#334155" font-family="Inter, system-ui, sans-serif">{titulo_linea1}</text>',
+        f'<text x="{cx}" y="{cy - 26}" text-anchor="middle" font-size="13.5" font-weight="700" fill="#334155" font-family="Inter, system-ui, sans-serif">{titulo_linea2}</text>',
+        f'<polygon points="{nx:.1f},{ny:.1f} {px1:.1f},{py1:.1f} {bx:.1f},{by:.1f} {px2:.1f},{py2:.1f}" fill="#1E293B"/>',
+        f'<circle cx="{cx}" cy="{cy}" r="11" fill="#1E293B"/>',
+        f'<circle cx="{cx}" cy="{cy}" r="4.5" fill="#94A3B8"/>',
+        f'<text x="{cx}" y="{cy + 72}" text-anchor="middle" font-size="31" font-weight="800" fill="{color_val}" font-family="Inter, system-ui, sans-serif">{valor_kwh:.0f} kWh</text>',
+        f'<text x="{cx}" y="{cy + 94}" text-anchor="middle" font-size="12" font-weight="600" fill="#64748B" font-family="Inter, system-ui, sans-serif">{subtitulo_pie}</text>',
+        "</svg>",
+        "</div>",
+    ]
+    return "".join(partes)
+
+
+# ==================== SUPABASE Y CÁLCULOS TARIFARIOS RD ====================
+def obtener_credencial_default(clave: str) -> str:
+    try:
+        if clave in st.secrets:
+            return str(st.secrets[clave])
+    except Exception:
+        pass
+    return os.getenv(clave, "")
+
+
+@st.cache_resource
+def obtener_cliente_supabase(url: str, key: str) -> Client | None:
+    if not url.strip() or not key.strip():
+        return None
+    try:
+        return create_client(url.strip(), key.strip())
+    except Exception:
+        return None
+
+
+# Tarifas referenciales BTS-1 por distribuidora (RD$/kWh)
+TARIFAS_DISTRIBUIDORAS = {
+    "Edesur": {
+        "tarifa_t1": 6.09,
+        "tarifa_t2": 8.59,
+        "tarifa_t3": 12.89,
+        "tarifa_alta_rd": 13.09,
+    },
+    "Edeeste": {
+        "tarifa_t1": 6.17,
+        "tarifa_t2": 8.71,
+        "tarifa_t3": 13.04,
+        "tarifa_alta_rd": 13.26,
+    },
+    "Edenorte": {
+        "tarifa_t1": 5.97,
+        "tarifa_t2": 8.51,
+        "tarifa_t3": 13.83,
+        "tarifa_alta_rd": 14.04,
+    },
+}
+
+DEFAULT_TARIFA_BTS1 = {
+    "distribuidora_activa": "Edesur",
+    "limite_t1": 200.0,
+    "tarifa_t1": 6.09,
+    "limite_t2": 300.0,
+    "tarifa_t2": 8.59,
+    "umbral_bts1": 700.0,
+    "tarifa_t3": 12.89,
+    "tarifa_alta_rd": 13.09,
+    "limite_cf_bajo": 100.0,
+    "cargo_fijo_bajo": 40.0,
+    "cargo_fijo_alto": 127.0,
+}
+
+
+def detectar_distribuidora(t1: float, t2: float, t3: float, t_alta: float) -> str:
+    """Identifica si los precios actuales coinciden con una distribuidora referencial."""
+    for nombre, vals in TARIFAS_DISTRIBUIDORAS.items():
+        if (
+            abs(t1 - vals["tarifa_t1"]) < 0.005
+            and abs(t2 - vals["tarifa_t2"]) < 0.005
+            and abs(t3 - vals["tarifa_t3"]) < 0.005
+            and abs(t_alta - vals["tarifa_alta_rd"]) < 0.005
+        ):
+            return nombre
+    return "Personalizada"
+
+
+def obtener_etiquetas_tramos(cfg_tarifa: dict) -> dict:
+    """Genera las etiquetas de los 4 tramos ajustadas a los límites configurados."""
+    lim1 = int(round(float(cfg_tarifa["limite_t1"])))
+    lim2 = int(round(float(cfg_tarifa["limite_t2"])))
+    umbral = int(round(float(cfg_tarifa["umbral_bts1"])))
+    t2_ini = lim1 + 1
+    t3_ini = lim2 + 1
+    t4_ini = umbral + 1
+    return {
+        "t1": f"0 a {lim1} kWh",
+        "t2": f"{t2_ini} a {lim2} kWh" if t2_ini < lim2 else f"{lim2} kWh",
+        "t3": f"{t3_ini} a {umbral} kWh" if t3_ini < umbral else f"{umbral} kWh",
+        "t4": f"{t4_ini} kWh o más",
+    }
+
+
+def obtener_parametros_tarifa(source_state: dict | None = None) -> dict:
+    """Devuelve el diccionario de tramos, precios y cargos fijos configurado por el usuario."""
+    estado = source_state if source_state is not None else st.session_state
+    t1 = float(estado.get("tarifa_t1", DEFAULT_TARIFA_BTS1["tarifa_t1"]))
+    t2 = float(estado.get("tarifa_t2", DEFAULT_TARIFA_BTS1["tarifa_t2"]))
+    t3 = float(estado.get("tarifa_t3", DEFAULT_TARIFA_BTS1["tarifa_t3"]))
+    t_alta = float(estado.get("tarifa_alta_rd", DEFAULT_TARIFA_BTS1["tarifa_alta_rd"]))
+    dist = str(estado.get("distribuidora_activa", detectar_distribuidora(t1, t2, t3, t_alta)))
+    return {
+        "distribuidora_activa": dist,
+        "limite_t1": float(estado.get("limite_t1", DEFAULT_TARIFA_BTS1["limite_t1"])),
+        "tarifa_t1": t1,
+        "limite_t2": float(estado.get("limite_t2", DEFAULT_TARIFA_BTS1["limite_t2"])),
+        "tarifa_t2": t2,
+        "umbral_bts1": float(estado.get("umbral_bts1", DEFAULT_TARIFA_BTS1["umbral_bts1"])),
+        "tarifa_t3": t3,
+        "tarifa_alta_rd": t_alta,
+        "limite_cf_bajo": float(estado.get("limite_cf_bajo", DEFAULT_TARIFA_BTS1["limite_cf_bajo"])),
+        "cargo_fijo_bajo": float(estado.get("cargo_fijo_bajo", DEFAULT_TARIFA_BTS1["cargo_fijo_bajo"])),
+        "cargo_fijo_alto": float(estado.get("cargo_fijo_alto", DEFAULT_TARIFA_BTS1["cargo_fijo_alto"])),
+    }
+
+
+def construir_cfg_distribuidora(nombre: str, cfg_base: dict) -> dict:
+    """Combina los límites y cargo fijo configurados con los precios RD$/kWh de una distribuidora."""
+    vals = TARIFAS_DISTRIBUIDORAS[nombre]
+    cfg = dict(cfg_base)
+    cfg["distribuidora_activa"] = nombre
+    cfg["tarifa_t1"] = vals["tarifa_t1"]
+    cfg["tarifa_t2"] = vals["tarifa_t2"]
+    cfg["tarifa_t3"] = vals["tarifa_t3"]
+    cfg["tarifa_alta_rd"] = vals["tarifa_alta_rd"]
+    return cfg
+
+
+def calcular_cargo_fijo_mensual(kwh: float, cfg_tarifa: dict) -> tuple[float, str]:
+    """Determina el cargo fijo mensual aplicable según la nota de la tabla BTS-1."""
+    if kwh <= 0:
+        return 0.0, ""
+    lim_cf = float(cfg_tarifa["limite_cf_bajo"])
+    cf_bajo = float(cfg_tarifa["cargo_fijo_bajo"])
+    cf_alto = float(cfg_tarifa["cargo_fijo_alto"])
+    if kwh <= lim_cf:
+        return cf_bajo, f"Cargo fijo mensual (hasta {lim_cf:.0f} kWh)"
+    return cf_alto, f"Cargo fijo mensual (desde {lim_cf + 1:.0f} kWh)"
+
+
+def desglosar_factura_bts1_rd(kwh: float, cfg_tarifa: dict) -> tuple[float, list[dict]]:
+    """Calcula el total en RD$ y el desglose exacto por tramo más el cargo fijo mensual."""
+    lim1 = float(cfg_tarifa["limite_t1"])
+    lim2 = float(cfg_tarifa["limite_t2"])
+    umbral = float(cfg_tarifa["umbral_bts1"])
+    t1 = float(cfg_tarifa["tarifa_t1"])
+    t2 = float(cfg_tarifa["tarifa_t2"])
+    t3 = float(cfg_tarifa["tarifa_t3"])
+    t_alta = float(cfg_tarifa["tarifa_alta_rd"])
+    etiq = obtener_etiquetas_tramos(cfg_tarifa)
+
+    if kwh <= 0:
+        return 0.0, []
+
+    filas: list[dict] = []
+    if kwh <= umbral:
+        k1 = min(kwh, lim1)
+        if k1 > 0:
+            filas.append({
+                "Tramo": etiq["t1"],
+                "kWh aplicados": round(k1, 2),
+                "Tarifa (RD$/kWh)": round(t1, 2),
+                "Subtotal (RD$)": round(k1 * t1, 2),
+            })
+        if kwh > lim1:
+            k2 = min(kwh - lim1, max(0.0, lim2 - lim1))
+            if k2 > 0:
+                filas.append({
+                    "Tramo": etiq["t2"],
+                    "kWh aplicados": round(k2, 2),
+                    "Tarifa (RD$/kWh)": round(t2, 2),
+                    "Subtotal (RD$)": round(k2 * t2, 2),
+                })
+        if kwh > lim2:
+            k3 = kwh - lim2
+            if k3 > 0:
+                filas.append({
+                    "Tramo": etiq["t3"],
+                    "kWh aplicados": round(k3, 2),
+                    "Tarifa (RD$/kWh)": round(t3, 2),
+                    "Subtotal (RD$)": round(k3 * t3, 2),
+                })
+    else:
+        sub_energia = round(kwh * t_alta, 2)
+        filas.append({
+            "Tramo": f"{etiq['t4']} (tarifa plana)",
+            "kWh aplicados": round(kwh, 2),
+            "Tarifa (RD$/kWh)": round(t_alta, 2),
+            "Subtotal (RD$)": sub_energia,
+        })
+
+    cf_monto, cf_label = calcular_cargo_fijo_mensual(kwh, cfg_tarifa)
+    if cf_monto > 0:
+        filas.append({
+            "Tramo": cf_label,
+            "kWh aplicados": 0.0,
+            "Tarifa (RD$/kWh)": 0.0,
+            "Subtotal (RD$)": round(cf_monto, 2),
+        })
+
+    total = round(sum(f["Subtotal (RD$)"] for f in filas), 2)
+    return total, filas
+
+
+def calcular_factura_bts1_rd(kwh: float, cfg_tarifa: dict) -> float:
+    """Devuelve el costo total estimado en RD$ según la tabla de tarifas configurada."""
+    total, _ = desglosar_factura_bts1_rd(kwh, cfg_tarifa)
+    return total
+
+
+# ==================== ZONA HORARIA RD (UTC-4) Y HEARTBEAT 24/7 ====================
+TZ_RD = timezone(timedelta(hours=-4))
+
+
+def ahora_rd() -> datetime:
+    """Devuelve la fecha/hora actual en República Dominicana (America/Santo_Domingo, UTC-4)."""
+    return datetime.now(TZ_RD)
+
+
+def parsear_timestamp_rd(valor) -> datetime | None:
+    """Convierte cualquier timestamp ISO/UTC o naive a datetime con zona horaria UTC-4."""
+    if valor is None or valor == "":
+        return None
+    try:
+        if isinstance(valor, datetime):
+            dt = valor
+        else:
+            s = str(valor).strip().replace("Z", "+00:00")
+            dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=TZ_RD)
+        return dt.astimezone(TZ_RD)
+    except Exception:
+        try:
+            ts = pd.to_datetime(valor, utc=True, errors="coerce")
+            if pd.isna(ts):
+                return None
+            return ts.to_pydatetime().astimezone(TZ_RD)
+        except Exception:
+            return None
+
+
+def formatear_timestamp_rd(valor) -> str:
+    dt = parsear_timestamp_rd(valor)
+    if dt is None:
+        return str(valor) if valor else "N/D"
+    return dt.strftime("%d/%m/%Y %H:%M:%S (RD)")
+
+
+def calcular_antiguedad_segundos(valor, referencia: datetime | None = None) -> float | None:
+    dt = parsear_timestamp_rd(valor)
+    if dt is None:
+        return None
+    ref = referencia if referencia is not None else ahora_rd()
+    return max(0.0, (ref - dt).total_seconds())
+
+
+def formatear_antiguedad(segundos: float | None) -> str:
+    if segundos is None:
+        return "sin marca de tiempo"
+    s = int(round(segundos))
+    if s < 60:
+        return f"hace {s} s"
+    if s < 3600:
+        return f"hace {s // 60} min {s % 60} s"
+    horas = s // 3600
+    mins = (s % 3600) // 60
+    return f"hace {horas} h {mins} min"
+
+
+def calcular_pilotos_led(
+    falla_neutro_v: bool,
+    falla_volt_v: bool,
+    falla_motor_v: bool,
+    fuente_v: str,
+    kwh_v: float,
+    umbral_v: float,
+    falla_desb_v: bool,
+    temp_alta_v: bool,
+    offline_v: bool,
+) -> tuple[bool, bool, bool, str]:
+    """Replica el estado de los 3 pilotos LED físicos de la puerta (J4: Verde, Ámbar, Rojo)."""
+    if offline_v:
+        return False, True, True, "SIN_CONEXION"
+    if falla_neutro_v:
+        return False, True, True, "NEUTRO_FLOTANTE"
+    if falla_volt_v:
+        return False, False, True, "PROTECCION_VOLTAJE"
+    if falla_motor_v:
+        return (fuente_v == "EDE"), True, True, "ROTOR_BLOQUEADO"
+    if temp_alta_v:
+        return (fuente_v == "EDE"), True, True, "ALERTA_TEMPERATURA"
+    if fuente_v != "EDE":
+        return False, True, False, "MODO_INVERSOR"
+    if kwh_v >= umbral_v:
+        return True, True, False, "CORTE_UMBRAL_BTS1"
+    if falla_desb_v or kwh_v >= umbral_v * 0.88:
+        return True, True, False, ("DESBALANCE_FASES" if falla_desb_v else "ALERTA_UMBRAL_BTS1")
+    return True, False, False, "NORMAL_EDE"
+
+
+def leer_datos_supabase(
+    cliente: Client, device_id: str, horas_ventana: int = 6
+) -> tuple[dict | None, list[dict], list[dict], dict | None, dict | None, str | None]:
+    """Consulta última telemetría, histórico por ventana temporal, eventos, relés y configuración del dispositivo."""
+    try:
+        res_last = (
+            cliente.table("telemetria")
+            .select("*")
+            .eq("device_id", device_id)
+            .order("timestamp", desc=True)
+            .limit(1)
+            .execute()
+        )
+        ultima = res_last.data[0] if res_last.data else None
+
+        desde_utc = (datetime.now(timezone.utc) - timedelta(hours=max(1, int(horas_ventana)))).isoformat()
+        res_tel = (
+            cliente.table("telemetria")
+            .select("timestamp,v_l1,v_l2,i_l1,i_l2,i_neutro_est,potencia_kw,temp_gabinete_c,fuente_energia")
+            .eq("device_id", device_id)
+            .gte("timestamp", desde_utc)
+            .order("timestamp", desc=False)
+            .limit(1500)
+            .execute()
+        )
+        historico = res_tel.data or []
+        if not historico and ultima is not None:
+            historico = [ultima]
+
+        res_evt = (
+            cliente.table("eventos_control")
+            .select("*")
+            .eq("device_id", device_id)
+            .order("timestamp", desc=True)
+            .limit(20)
+            .execute()
+        )
+        res_cfg = (
+            cliente.table("configuracion_reles")
+            .select("*")
+            .eq("device_id", device_id)
+            .limit(1)
+            .execute()
+        )
+        res_dev = (
+            cliente.table("dispositivos")
+            .select("*")
+            .eq("device_id", device_id)
+            .limit(1)
+            .execute()
+        )
+        eventos = res_evt.data or []
+        config = res_cfg.data[0] if res_cfg.data else None
+        dispositivo = res_dev.data[0] if res_dev.data else None
+        return ultima, historico, eventos, config, dispositivo, None
+    except Exception as exc:
+        return None, [], [], None, None, str(exc)
+
+
+def guardar_config_dispositivo_supabase(cliente: Client, device_id: str, payload: dict) -> tuple[bool, str | None]:
+    """Persiste la configuración de tarifas, umbral y contactores en la tabla dispositivos de Supabase."""
+    try:
+        datos = dict(payload)
+        datos["device_id"] = device_id
+        datos["actualizado_en"] = datetime.now(timezone.utc).isoformat()
+        cliente.table("dispositivos").upsert(datos, on_conflict="device_id").execute()
+        return True, None
+    except Exception as exc:
+        return False, str(exc)
+
+
+def aplicar_config_nube_a_sesion(dispositivo: dict | None) -> None:
+    """Sincroniza en st.session_state la configuración persistida en la tabla dispositivos."""
+    if not dispositivo:
+        return
+    mapeo_float = {
+        "limite_t1": "limite_t1",
+        "tarifa_t1": "tarifa_t1",
+        "limite_t2": "limite_t2",
+        "tarifa_t2": "tarifa_t2",
+        "umbral_kwh": "umbral_bts1",
+        "tarifa_t3": "tarifa_t3",
+        "tarifa_alta_rd": "tarifa_alta_rd",
+        "limite_cf_bajo": "limite_cf_bajo",
+        "cargo_fijo_bajo": "cargo_fijo_bajo",
+        "cargo_fijo_alto": "cargo_fijo_alto",
+        "temp_alerta_c": "temp_alerta_c",
+    }
+    for col_db, key_ss in mapeo_float.items():
+        if dispositivo.get(col_db) is not None:
+            try:
+                st.session_state[key_ss] = float(dispositivo[col_db])
+            except Exception:
+                pass
+    if dispositivo.get("dia_corte_ciclo") is not None:
+        try:
+            st.session_state["dia_corte_ciclo"] = int(dispositivo["dia_corte_ciclo"])
+        except Exception:
+            pass
+    for col_txt in ("distribuidora_activa", "nombre_k1", "nombre_k2", "nombre_k3", "nombre_k4"):
+        if dispositivo.get(col_txt):
+            st.session_state[col_txt] = str(dispositivo[col_txt])
+
+
+def enviar_comando_supabase(cliente: Client, device_id: str, payload: dict) -> bool:
+    try:
+        datos = dict(payload)
+        datos["actualizado_en"] = datetime.now(timezone.utc).isoformat()
+        cliente.table("configuracion_reles").update(datos).eq("device_id", device_id).execute()
+        return True
+    except Exception as exc:
+        st.error(f"Error enviando comando a Supabase: {exc}")
+        return False
+
+
+# ==================== HISTORIAL DIARIO Y HÁBITOS DE CONSUMO ====================
+MESES_ES = {
+    1: "Enero", 2: "Febrero", 3: "Marzo", 4: "Abril",
+    5: "Mayo", 6: "Junio", 7: "Julio", 8: "Agosto",
+    9: "Septiembre", 10: "Octubre", 11: "Noviembre", 12: "Diciembre",
+}
+DIAS_CORTO_ES = {0: "lun.", 1: "mar.", 2: "mié.", 3: "jue.", 4: "vie.", 5: "sáb.", 6: "dom."}
+DIAS_LARGO_ES = {
+    0: "Lunes", 1: "Martes", 2: "Miércoles", 3: "Jueves",
+    4: "Viernes", 5: "Sábado", 6: "Domingo",
+}
+
+CATEGORIAS_HISTORIAL = {
+    "cambio_medidor": {"label": "Cambio Medidor",      "color": "#FACC15", "border": "#B45309"},
+    "diario":         {"label": "Consumo Diario",      "color": "#5674B1", "border": "#263D6E"},
+    "fin_de_semana":  {"label": "Fin de Semana",       "color": "#04236C", "border": "#021238"},
+    "ultima_factura": {"label": "Última Factura",      "color": "#FB8497", "border": "#BE3455"},
+    "prorrateado":    {"label": "Consumo Prorrateado", "color": "#6CE0B3", "border": "#1F8A64"},
+}
+
+# Serie diaria de ejemplo (31 días: 05 Noviembre 2026 al 05 Diciembre 2026)
+# Formato: (fecha_iso, kwh_ede, tipo, kwh_inversor, minutos_inversor)
+HISTORIAL_DIARIO_DEMO = [
+    ("2026-11-05", 25.0, "diario",         0.4,  25.0),
+    ("2026-11-06", 22.0, "diario",         0.0,   0.0),
+    ("2026-11-07", 10.0, "fin_de_semana",  0.0,   0.0),
+    ("2026-11-08", 6.0,  "fin_de_semana",  1.2,  95.0),
+    ("2026-11-09", 24.0, "diario",         0.0,   0.0),
+    ("2026-11-10", 26.0, "ultima_factura", 0.0,   0.0),
+    ("2026-11-11", 22.0, "diario",         0.8,  55.0),
+    ("2026-11-12", 25.0, "diario",         0.0,   0.0),
+    ("2026-11-13", 23.0, "diario",         0.0,   0.0),
+    ("2026-11-14", 22.0, "fin_de_semana",  0.5,  40.0),
+    ("2026-11-15", 23.0, "fin_de_semana",  0.0,   0.0),
+    ("2026-11-16", 28.0, "diario",         0.0,   0.0),
+    ("2026-11-17", 22.0, "prorrateado",    0.0,   0.0),
+    ("2026-11-18", 22.0, "prorrateado",    1.5, 110.0),
+    ("2026-11-19", 25.0, "diario",         0.0,   0.0),
+    ("2026-11-20", 19.0, "diario",         0.0,   0.0),
+    ("2026-11-21", 16.0, "fin_de_semana",  0.0,   0.0),
+    ("2026-11-22", 19.0, "fin_de_semana",  0.9,  65.0),
+    ("2026-11-23", 18.0, "diario",         0.0,   0.0),
+    ("2026-11-24", 19.0, "diario",         0.0,   0.0),
+    ("2026-11-25", 15.0, "diario",         2.1, 145.0),
+    ("2026-11-26", 21.0, "diario",         0.0,   0.0),
+    ("2026-11-27", 18.0, "diario",         0.0,   0.0),
+    ("2026-11-28", 12.0, "fin_de_semana",  0.6,  45.0),
+    ("2026-11-29", 17.0, "fin_de_semana",  0.0,   0.0),
+    ("2026-11-30", 17.0, "diario",         0.0,   0.0),
+    ("2026-12-01", 23.0, "diario",         0.0,   0.0),
+    ("2026-12-02", 18.0, "diario",         1.1,  80.0),
+    ("2026-12-03", 22.0, "diario",         0.0,   0.0),
+    ("2026-12-04", 20.0, "diario",         0.0,   0.0),
+    ("2026-12-05", 14.0, "fin_de_semana",  0.0,   0.0),
+]
+
+
+def _construir_df_diario(registros: list[tuple]) -> pd.DataFrame:
+    """Convierte registros diarios en DataFrame enriquecido con etiquetas en español y métricas de inversor."""
+    filas = []
+    for reg in registros:
+        fecha_iso = str(reg[0])
+        kwh = float(reg[1])
+        tipo = str(reg[2])
+        kwh_inv_d = float(reg[3]) if len(reg) > 3 and reg[3] is not None else 0.0
+        min_inv_d = float(reg[4]) if len(reg) > 4 and reg[4] is not None else 0.0
+        dt = datetime.strptime(fecha_iso[:10], "%Y-%m-%d")
+        wd = dt.weekday()
+        etiqueta = f"{DIAS_CORTO_ES[wd]} {dt.day:02d}"
+        meta = CATEGORIAS_HISTORIAL.get(tipo, CATEGORIAS_HISTORIAL["diario"])
+        filas.append({
+            "fecha": dt,
+            "fecha_iso": fecha_iso[:10],
+            "etiqueta": etiqueta,
+            "dia_nombre": DIAS_LARGO_ES[wd],
+            "es_fin_de_semana": wd >= 5,
+            "kwh": kwh,
+            "kwh_inversor": round(kwh_inv_d, 2),
+            "minutos_inversor": round(min_inv_d, 1),
+            "horas_inversor": round(min_inv_d / 60.0, 2),
+            "tipo": tipo,
+            "tipo_label": meta["label"],
+            "color": meta["color"],
+            "border_color": meta.get("border", "#1E293B"),
+        })
+    return pd.DataFrame(filas)
+
+
+def _formatear_fecha_es(dt: datetime) -> str:
+    return f"{dt.day:02d} {MESES_ES[dt.month]} {dt.year}"
+
+
+def leer_historial_diario_supabase(
+    cliente: Client, device_id: str
+) -> tuple[pd.DataFrame | None, float | None, str]:
+    """Lee primero la tabla agregada consumo_diario (UTC-4, 31 filas); si no existe, agrupa telemetria en UTC-4."""
+    # 1. Ruta óptima 24/7: tabla agregada public.consumo_diario
+    try:
+        res_cd = (
+            cliente.table("consumo_diario")
+            .select("fecha,kwh_ede,kwh_inversor,minutos_inversor,ultima_lectura_kwh,tipo_dia")
+            .eq("device_id", device_id)
+            .order("fecha", desc=True)
+            .limit(31)
+            .execute()
+        )
+        rows_cd = res_cd.data or []
+        if rows_cd:
+            rows_cd = list(reversed(rows_cd))
+            registros = []
+            for r in rows_cd:
+                fecha_str = str(r["fecha"])[:10]
+                dt_d = datetime.strptime(fecha_str, "%Y-%m-%d")
+                tipo_d = str(r.get("tipo_dia") or ("fin_de_semana" if dt_d.weekday() >= 5 else "diario"))
+                registros.append((
+                    fecha_str,
+                    round(float(r.get("kwh_ede") or 0.0), 2),
+                    tipo_d,
+                    round(float(r.get("kwh_inversor") or 0.0), 2),
+                    round(float(r.get("minutos_inversor") or 0.0), 1),
+                ))
+            ultima_lect = float(rows_cd[-1].get("ultima_lectura_kwh") or 0.0)
+            return _construir_df_diario(registros), ultima_lect, "consumo_diario"
+    except Exception:
+        pass
+
+    # 2. Respaldo: agrupar telemetria en hora local RD (America/Santo_Domingo, UTC-4)
+    try:
+        res = (
+            cliente.table("telemetria")
+            .select("timestamp,kwh_ciclo_ede,kwh_ciclo_inversor,fuente_energia")
+            .eq("device_id", device_id)
+            .order("timestamp", desc=True)
+            .limit(2000)
+            .execute()
+        )
+        rows = res.data or []
+        if not rows:
+            return None, None, "demo"
+        df_raw = pd.DataFrame(rows)
+        df_raw["dt_utc"] = pd.to_datetime(df_raw["timestamp"], utc=True, errors="coerce")
+        df_raw = df_raw.dropna(subset=["dt_utc"]).sort_values("dt_utc")
+        if df_raw.empty:
+            return None, None, "demo"
+        # Convertir a hora local de República Dominicana (UTC-4)
+        df_raw["dt_rd"] = df_raw["dt_utc"] - pd.Timedelta(hours=4)
+        df_raw["fecha_iso"] = df_raw["dt_rd"].dt.strftime("%Y-%m-%d")
+        df_raw["kwh_ciclo_ede"] = pd.to_numeric(df_raw["kwh_ciclo_ede"], errors="coerce").fillna(0.0)
+        df_raw["kwh_ciclo_inversor"] = pd.to_numeric(df_raw.get("kwh_ciclo_inversor", 0.0), errors="coerce").fillna(0.0)
+
+        df_raw["delta_kwh"] = df_raw["kwh_ciclo_ede"].diff().fillna(0.0).clip(lower=0.0)
+        df_raw["delta_inv"] = df_raw["kwh_ciclo_inversor"].diff().fillna(0.0).clip(lower=0.0)
+        dt_min = (df_raw["dt_utc"].diff().dt.total_seconds().fillna(0.0) / 60.0).clip(lower=0.0, upper=5.0)
+        df_raw["min_inv"] = dt_min.where(df_raw["fuente_energia"].astype(str) == "INVERSOR", 0.0)
+
+        agrupado = (
+            df_raw.groupby("fecha_iso", as_index=False)[["delta_kwh", "delta_inv", "min_inv"]]
+            .sum()
+            .tail(31)
+        )
+        if len(agrupado) < 1 or (agrupado["delta_kwh"].sum() <= 0 and agrupado["delta_inv"].sum() <= 0):
+            return None, None, "demo"
+
+        registros = []
+        for _, row in agrupado.iterrows():
+            dt_d = datetime.strptime(str(row["fecha_iso"]), "%Y-%m-%d")
+            tipo_d = "fin_de_semana" if dt_d.weekday() >= 5 else "diario"
+            registros.append((
+                str(row["fecha_iso"]),
+                round(float(row["delta_kwh"]), 2),
+                tipo_d,
+                round(float(row["delta_inv"]), 2),
+                round(float(row["min_inv"]), 1),
+            ))
+        ultima_lectura = float(df_raw["kwh_ciclo_ede"].iloc[-1])
+        return _construir_df_diario(registros), ultima_lectura, "telemetria"
+    except Exception:
+        return None, None, "demo"
+
+
+def calcular_metricas_habitos(df_diario: pd.DataFrame) -> dict:
+    """Calcula las 4 métricas de Hábitos de Consumo a partir del histórico diario."""
+    if df_diario.empty:
+        return {
+            "max_kwh": 0.0, "max_label": "—", "max_fecha": "—",
+            "prom_lv": 0.0, "prom_sd": 0.0, "prom_general": 0.0,
+            "total_kwh": 0.0, "total_kwh_inversor": 0.0, "total_horas_inversor": 0.0, "n_dias": 0, "n_lv": 0, "n_sd": 0,
+        }
+    idx_max = df_diario["kwh"].idxmax()
+    fila_max = df_diario.loc[idx_max]
+    df_lv = df_diario[~df_diario["es_fin_de_semana"]]
+    df_sd = df_diario[df_diario["es_fin_de_semana"]]
+    return {
+        "max_kwh": float(fila_max["kwh"]),
+        "max_label": str(fila_max["etiqueta"]),
+        "max_fecha": _formatear_fecha_es(fila_max["fecha"].to_pydatetime() if hasattr(fila_max["fecha"], "to_pydatetime") else fila_max["fecha"]),
+        "prom_lv": float(df_lv["kwh"].mean()) if not df_lv.empty else 0.0,
+        "prom_sd": float(df_sd["kwh"].mean()) if not df_sd.empty else 0.0,
+        "prom_general": float(df_diario["kwh"].mean()),
+        "total_kwh": float(df_diario["kwh"].sum()),
+        "total_kwh_inversor": float(df_diario["kwh_inversor"].sum()) if "kwh_inversor" in df_diario.columns else 0.0,
+        "total_horas_inversor": float(df_diario["minutos_inversor"].sum() / 60.0) if "minutos_inversor" in df_diario.columns else 0.0,
+        "n_dias": int(len(df_diario)),
+        "n_lv": int(len(df_lv)),
+        "n_sd": int(len(df_sd)),
+    }
+
+
+def _wedge_rounded_path(
+    cx: float, cy: float, r_in: float, r_out: float,
+    a_start_deg: float, a_end_deg: float, corner_r: float = 9.0,
+) -> str:
+    """Genera un sector anular SVG con esquinas redondeadas."""
+    a0 = math.radians(a_start_deg)
+    a1 = math.radians(a_end_deg)
+    cr_out = min(corner_r, (r_out - r_in) * 0.30, r_out * abs(a1 - a0) * 0.22)
+    cr_in = min(corner_r * 0.65, (r_out - r_in) * 0.25, r_in * abs(a1 - a0) * 0.25)
+    da_out = cr_out / r_out
+    da_in = cr_in / r_in
+
+    def _pt(r: float, a: float) -> tuple[float, float]:
+        return cx + r * math.cos(a), cy + r * math.sin(a)
+
+    p_in_s_rad = _pt(r_in + cr_in, a0)
+    p_in_s_arc = _pt(r_in, a0 + da_in)
+    p_in_e_arc = _pt(r_in, a1 - da_in)
+    p_in_e_rad = _pt(r_in + cr_in, a1)
+    p_out_e_rad = _pt(r_out - cr_out, a1)
+    p_out_e_arc = _pt(r_out, a1 - da_out)
+    p_out_s_arc = _pt(r_out, a0 + da_out)
+    p_out_s_rad = _pt(r_out - cr_out, a0)
+    c_in_s, c_in_e = _pt(r_in, a0), _pt(r_in, a1)
+    c_out_e, c_out_s = _pt(r_out, a1), _pt(r_out, a0)
+    large_out = 1 if (a1 - da_out) - (a0 + da_out) > math.pi else 0
+    large_in = 1 if (a1 - da_in) - (a0 + da_in) > math.pi else 0
+
+    return (
+        f"M {p_in_s_rad[0]:.2f} {p_in_s_rad[1]:.2f} "
+        f"L {p_out_s_rad[0]:.2f} {p_out_s_rad[1]:.2f} "
+        f"Q {c_out_s[0]:.2f} {c_out_s[1]:.2f} {p_out_s_arc[0]:.2f} {p_out_s_arc[1]:.2f} "
+        f"A {r_out:.2f} {r_out:.2f} 0 {large_out} 1 {p_out_e_arc[0]:.2f} {p_out_e_arc[1]:.2f} "
+        f"Q {c_out_e[0]:.2f} {c_out_e[1]:.2f} {p_out_e_rad[0]:.2f} {p_out_e_rad[1]:.2f} "
+        f"L {p_in_e_rad[0]:.2f} {p_in_e_rad[1]:.2f} "
+        f"Q {c_in_e[0]:.2f} {c_in_e[1]:.2f} {p_in_e_arc[0]:.2f} {p_in_e_arc[1]:.2f} "
+        f"A {r_in:.2f} {r_in:.2f} 0 {large_in} 0 {p_in_s_arc[0]:.2f} {p_in_s_arc[1]:.2f} "
+        f"Q {c_in_s[0]:.2f} {c_in_s[1]:.2f} {p_in_s_rad[0]:.2f} {p_in_s_rad[1]:.2f} Z"
+    )
+
+
+def generar_svg_habitos_consumo(val_max: float, val_lv: float, val_sd: float, val_gen: float) -> str:
+    """Construye el gráfico circular segmentado de Hábitos de Consumo en SVG limpio (una línea)."""
+    cx, cy = 155.0, 155.0
+    r_in = 26.0
+    r_min_out = 94.0
+    r_max_out = 136.0
+    vals = [max(0.0, float(v)) for v in (val_max, val_lv, val_sd, val_gen)]
+    v_top = max(vals)
+    v_bot = min(vals)
+    span = v_top - v_bot
+
+    def _calc_r(v: float) -> float:
+        if span < 0.01:
+            return (r_min_out + r_max_out) * 0.58
+        norm = (max(0.0, float(v)) - v_bot) / span
+        return r_min_out + (norm ** 0.85) * (r_max_out - r_min_out)
+
+    # Orden horario fiel a la imagen: [Máximo, Lun-Vie, Sáb-Dom, General]
+    specs = [
+        (val_max, "#6CE0B3", 118.0),
+        (val_lv,  "#FB8497", 92.0),
+        (val_sd,  "#6A70BC", 68.0),
+        (val_gen, "#2C4B93", 82.0),
+    ]
+    cur_ang = -86.0
+    gap = 6.0
+    paths: list[str] = []
+    texts: list[str] = []
+    for val, color, span_deg in specs:
+        a0 = cur_ang + gap / 2.0
+        a1 = cur_ang + span_deg - gap / 2.0
+        r_out = _calc_r(val)
+        d = _wedge_rounded_path(cx, cy, r_in, r_out, a0, a1, corner_r=9.0)
+        paths.append(f'<path d="{d}" fill="{color}"/>')
+        mid_a = math.radians((a0 + a1) / 2.0)
+        r_txt = r_in + (r_out - r_in) * 0.58
+        tx = cx + r_txt * math.cos(mid_a)
+        ty = cy + r_txt * math.sin(mid_a) + 4.0
+        txt_val = f"{round(val):.0f} kWh"
+        fs = "10.5" if len(txt_val) >= 7 else ("11.2" if span_deg < 75 else "13")
+        texts.append(
+            f'<text x="{tx:.1f}" y="{ty:.1f}" text-anchor="middle" '
+            f'font-size="{fs}" font-weight="700" fill="#FFFFFF" '
+            f'font-family="Inter, system-ui, sans-serif">{txt_val}</text>'
+        )
+        cur_ang += span_deg
+
+    return (
+        '<div style="display:flex; justify-content:center; width:100%; padding:4px 0;">'
+        '<svg viewBox="0 0 310 310" width="310" height="310" style="width:100%; max-width:305px; height:auto;" xmlns="http://www.w3.org/2000/svg">'
+        + "".join(paths)
+        + f'<circle cx="{cx}" cy="{cy}" r="{r_in - 1:.1f}" fill="#FFFFFF"/>'
+        + "".join(texts)
+        + "</svg>"
+        "</div>"
+    )
+
+
+# ==================== EXPORTACIÓN DE REPORTES (EXCEL .XLSX Y PDF) ====================
+def generar_excel_historial(
+    df_export: pd.DataFrame,
+    metricas: dict,
+    cfg_tarifa: dict,
+    device_id: str,
+    fecha_ini_txt: str,
+    fecha_fin_txt: str,
+    filas_cat: list[dict],
+    filtro_activo: str = "Todos los días",
+) -> tuple[bytes | None, str | None]:
+    """Genera un libro Excel (.xlsx) profesional con dos hojas: Resumen y Hábitos + Historial Diario."""
+    try:
+        from openpyxl import Workbook
+        from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+        from openpyxl.utils import get_column_letter
+    except ImportError:
+        return None, "Falta la librería `openpyxl`. Instálala con: `pip install openpyxl`"
+
+    wb = Workbook()
+
+    # Paleta sobria corporativa
+    fill_navy   = PatternFill("solid", fgColor="0F172A")
+    fill_hdr    = PatternFill("solid", fgColor="1E3A8A")
+    fill_subhdr = PatternFill("solid", fgColor="EFF6FF")
+    fill_zebra  = PatternFill("solid", fgColor="F8FAFC")
+    fill_total  = PatternFill("solid", fgColor="E2E8F0")
+
+    font_title  = Font(name="Calibri", size=14, bold=True, color="FFFFFF")
+    font_sub    = Font(name="Calibri", size=10, italic=True, color="CBD5E1")
+    font_sec    = Font(name="Calibri", size=11, bold=True, color="1E3A8A")
+    font_hdr    = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    font_bold   = Font(name="Calibri", size=10, bold=True, color="0F172A")
+    font_reg    = Font(name="Calibri", size=10, color="1E293B")
+
+    thin_side   = Side(style="thin", color="CBD5E1")
+    med_navy    = Side(style="medium", color="1E3A8A")
+    border_cell = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+    border_tot  = Border(left=thin_side, right=thin_side, top=med_navy, bottom=med_navy)
+
+    # ---------- HOJA 1: RESUMEN Y HÁBITOS ----------
+    ws1 = wb.active
+    ws1.title = "Resumen y Hábitos"
+    ws1.views.sheetView[0].showGridLines = True
+
+    ws1.merge_cells("A1:D1")
+    ws1["A1"] = "GUARDIÁN ENERGÉTICO RD v2.0 — REPORTE DE CONSUMO Y HÁBITOS"
+    ws1["A1"].font = font_title
+    ws1["A1"].fill = fill_navy
+    ws1["A1"].alignment = Alignment(horizontal="center", vertical="center")
+    ws1.row_dimensions[1].height = 30
+
+    ws1.merge_cells("A2:D2")
+    ws1["A2"] = (
+        f"Dispositivo: {device_id}  |  Período: {fecha_ini_txt} al {fecha_fin_txt}  |  "
+        f"Filtro: {filtro_activo}  |  Generado: {ahora_rd().strftime('%d/%m/%Y %H:%M (RD)')}"
+    )
+    ws1["A2"].font = font_sub
+    ws1["A2"].fill = fill_navy
+    ws1["A2"].alignment = Alignment(horizontal="center", vertical="center")
+    ws1.row_dimensions[2].height = 20
+
+    # Sección A: Indicadores y Hábitos de Consumo
+    ws1.merge_cells("A4:D4")
+    ws1["A4"] = "INDICADORES DEL PERÍODO Y HÁBITOS DE CONSUMO"
+    ws1["A4"].font = font_sec
+    ws1["A4"].fill = fill_subhdr
+    ws1["A4"].alignment = Alignment(horizontal="left", vertical="center")
+    ws1.row_dimensions[4].height = 22
+
+    headers_res = ["Indicador", "Valor", "Unidad / Referencia", "Detalle"]
+    for col_idx, h_txt in enumerate(headers_res, 1):
+        c = ws1.cell(row=5, column=col_idx, value=h_txt)
+        c.font = font_hdr
+        c.fill = fill_hdr
+        c.alignment = Alignment(horizontal="center", vertical="center")
+        c.border = border_cell
+    ws1.row_dimensions[5].height = 22
+
+    costo_est = calcular_factura_bts1_rd(metricas["total_kwh"], cfg_tarifa)
+    proy_30 = metricas["prom_general"] * 30.0
+    umbral_b = float(cfg_tarifa["umbral_bts1"])
+
+    kpis_filas = [
+        ("Consumo Total EDE", round(metricas["total_kwh"], 2), "kWh", f"{metricas['n_dias']} días analizados"),
+        ("Factura Estimada del Período", round(costo_est, 2), "RD$", f"Distribuidora: {cfg_tarifa['distribuidora_activa']}"),
+        ("Máximo Consumo Diario (Pico)", round(metricas["max_kwh"], 2), "kWh", metricas["max_fecha"]),
+        ("Promedio Lunes a Viernes", round(metricas["prom_lv"], 2), "kWh/día", f"{metricas['n_lv']} días laborables"),
+        ("Promedio Sábados y Domingos", round(metricas["prom_sd"], 2), "kWh/día", f"{metricas['n_sd']} días fin de semana"),
+        ("Promedio Diario General", round(metricas["prom_general"], 2), "kWh/día", "Media diaria del período"),
+        ("Proyección a 30 días", round(proy_30, 1), "kWh", f"Límite BTS-1: {umbral_b:.0f} kWh"),
+        ("Energía en Inversor", round(metricas["total_kwh_inversor"], 2), "kWh", f"{metricas['total_horas_inversor']:.2f} horas acumuladas"),
+    ]
+    for i_k, (ind, val, uni, det) in enumerate(kpis_filas, start=6):
+        r_fill = fill_zebra if i_k % 2 == 1 else PatternFill(fill_type=None)
+        c1 = ws1.cell(row=i_k, column=1, value=ind)
+        c2 = ws1.cell(row=i_k, column=2, value=val)
+        c3 = ws1.cell(row=i_k, column=3, value=uni)
+        c4 = ws1.cell(row=i_k, column=4, value=det)
+        for c in (c1, c2, c3, c4):
+            c.font = font_bold if c.column in (1, 2) else font_reg
+            if r_fill.fill_type:
+                c.fill = r_fill
+            c.border = border_cell
+        c1.alignment = Alignment(horizontal="left", vertical="center")
+        c2.alignment = Alignment(horizontal="right", vertical="center")
+        c2.number_format = '#,##0.00'
+        c3.alignment = Alignment(horizontal="center", vertical="center")
+        c4.alignment = Alignment(horizontal="left", vertical="center")
+        ws1.row_dimensions[i_k].height = 20
+
+    # Sección B: Desglose por Categoría
+    row_cat_title = 6 + len(kpis_filas) + 1
+    ws1.merge_cells(start_row=row_cat_title, start_column=1, end_row=row_cat_title, end_column=4)
+    ws1.cell(row=row_cat_title, column=1, value="DESGLOSE POR CATEGORÍA").font = font_sec
+    ws1.cell(row=row_cat_title, column=1).fill = fill_subhdr
+    ws1.row_dimensions[row_cat_title].height = 22
+
+    row_cat_hdr = row_cat_title + 1
+    for col_idx, h_txt in enumerate(["Categoría", "Días", "Total (kWh)", "% del Total"], 1):
+        c = ws1.cell(row=row_cat_hdr, column=col_idx, value=h_txt)
+        c.font = font_hdr
+        c.fill = fill_hdr
+        c.alignment = Alignment(horizontal="center", vertical="center")
+        c.border = border_cell
+    ws1.row_dimensions[row_cat_hdr].height = 22
+
+    for idx_c, f_cat in enumerate(filas_cat, start=row_cat_hdr + 1):
+        c1 = ws1.cell(row=idx_c, column=1, value=f_cat["Categoría"])
+        c2 = ws1.cell(row=idx_c, column=2, value=int(f_cat["Días"]))
+        c3 = ws1.cell(row=idx_c, column=3, value=float(f_cat["Total (kWh)"]))
+        c4 = ws1.cell(row=idx_c, column=4, value=f_cat["% del Total"])
+        for c in (c1, c2, c3, c4):
+            c.font = font_reg
+            c.border = border_cell
+            if idx_c % 2 == 1:
+                c.fill = fill_zebra
+        c1.alignment = Alignment(horizontal="left", vertical="center")
+        c2.alignment = Alignment(horizontal="center", vertical="center")
+        c3.alignment = Alignment(horizontal="right", vertical="center")
+        c3.number_format = "#,##0.00"
+        c4.alignment = Alignment(horizontal="right", vertical="center")
+        ws1.row_dimensions[idx_c].height = 19
+
+    for col_i, w_val in [(1, 34), (2, 18), (3, 20), (4, 34)]:
+        ws1.column_dimensions[get_column_letter(col_i)].width = w_val
+
+    # ---------- HOJA 2: HISTORIAL DIARIO ----------
+    ws2 = wb.create_sheet(title="Historial Diario")
+    ws2.views.sheetView[0].showGridLines = True
+
+    n_cols = len(df_export.columns)
+    ws2.merge_cells(start_row=1, start_column=1, end_row=1, end_column=n_cols)
+    ws2["A1"] = f"HISTÓRICO DE CONSUMO DIARIO ({fecha_ini_txt} al {fecha_fin_txt})"
+    ws2["A1"].font = font_title
+    ws2["A1"].fill = fill_navy
+    ws2["A1"].alignment = Alignment(horizontal="center", vertical="center")
+    ws2.row_dimensions[1].height = 28
+
+    for col_idx, col_name in enumerate(df_export.columns, 1):
+        c = ws2.cell(row=2, column=col_idx, value=str(col_name))
+        c.font = font_hdr
+        c.fill = fill_hdr
+        c.alignment = Alignment(horizontal="center", vertical="center")
+        c.border = border_cell
+    ws2.row_dimensions[2].height = 22
+
+    first_data_row = 3
+    for r_offset, (_, row_d) in enumerate(df_export.iterrows()):
+        r_num = first_data_row + r_offset
+        for col_idx, col_name in enumerate(df_export.columns, 1):
+            val = row_d[col_name]
+            c = ws2.cell(row=r_num, column=col_idx, value=val)
+            c.font = font_reg
+            c.border = border_cell
+            if r_num % 2 == 1:
+                c.fill = fill_zebra
+            if col_name in ("EDE (kWh)", "Inversor (kWh)", "Inversor (h)"):
+                c.alignment = Alignment(horizontal="right", vertical="center")
+                c.number_format = "#,##0.00"
+            elif col_name in ("Fecha", "Etiqueta"):
+                c.alignment = Alignment(horizontal="center", vertical="center")
+            else:
+                c.alignment = Alignment(horizontal="left", vertical="center")
+        ws2.row_dimensions[r_num].height = 19
+
+    last_data_row = first_data_row + len(df_export) - 1
+    if len(df_export) > 0:
+        row_tot = last_data_row + 1
+        row_avg = last_data_row + 2
+
+        ws2.cell(row=row_tot, column=1, value="TOTAL").font = font_bold
+        ws2.cell(row=row_avg, column=1, value="PROMEDIO DIARIO").font = font_bold
+        for col_idx, col_name in enumerate(df_export.columns, 1):
+            col_ltr = get_column_letter(col_idx)
+            c_tot = ws2.cell(row=row_tot, column=col_idx)
+            c_avg = ws2.cell(row=row_avg, column=col_idx)
+            if col_name in ("EDE (kWh)", "Inversor (kWh)", "Inversor (h)"):
+                c_tot.value = f"=SUM({col_ltr}{first_data_row}:{col_ltr}{last_data_row})"
+                c_avg.value = f"=AVERAGE({col_ltr}{first_data_row}:{col_ltr}{last_data_row})"
+                c_tot.number_format = "#,##0.00"
+                c_avg.number_format = "#,##0.00"
+                c_tot.alignment = Alignment(horizontal="right", vertical="center")
+                c_avg.alignment = Alignment(horizontal="right", vertical="center")
+            else:
+                c_tot.alignment = Alignment(horizontal="left", vertical="center")
+                c_avg.alignment = Alignment(horizontal="left", vertical="center")
+            c_tot.font = font_bold
+            c_tot.fill = fill_total
+            c_tot.border = border_tot
+            c_avg.font = font_bold
+            c_avg.fill = fill_subhdr
+            c_avg.border = border_cell
+        ws2.row_dimensions[row_tot].height = 22
+        ws2.row_dimensions[row_avg].height = 21
+
+    ws2.freeze_panes = "A3"
+    ws2.auto_filter.ref = f"A2:{get_column_letter(n_cols)}{max(2, last_data_row)}"
+
+    anchos_h2 = [14, 14, 12, 14, 16, 14, 24]
+    for col_idx, w_val in enumerate(anchos_h2[:n_cols], 1):
+        ws2.column_dimensions[get_column_letter(col_idx)].width = w_val
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue(), None
+
+
+def generar_pdf_historial(
+    df_export: pd.DataFrame,
+    metricas: dict,
+    cfg_tarifa: dict,
+    device_id: str,
+    fecha_ini_txt: str,
+    fecha_fin_txt: str,
+    filas_cat: list[dict],
+    filtro_activo: str = "Todos los días",
+) -> tuple[bytes | None, str | None]:
+    """Genera un reporte PDF profesional en español con ReportLab (compatible con Windows, Linux y Cloud)."""
+    try:
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import letter
+        from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+        from reportlab.lib.units import cm
+        from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+    except ImportError:
+        return None, "Falta la librería `reportlab`. Instálala con: `pip install reportlab`"
+
+    buf = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buf,
+        pagesize=letter,
+        leftMargin=1.4 * cm,
+        rightMargin=1.4 * cm,
+        topMargin=1.4 * cm,
+        bottomMargin=1.4 * cm,
+        title=f"Historial y Hábitos de Consumo - {device_id}",
+    )
+
+    styles = getSampleStyleSheet()
+    st_banner_title = ParagraphStyle(
+        "GEBannerTitle", parent=styles["Title"], fontName="Helvetica-Bold",
+        fontSize=14, leading=18, textColor=colors.white, alignment=1, spaceAfter=2,
+    )
+    st_banner_sub = ParagraphStyle(
+        "GEBannerSub", parent=styles["Normal"], fontName="Helvetica",
+        fontSize=8.5, leading=11, textColor=colors.HexColor("#CBD5E1"), alignment=1,
+    )
+    st_sec = ParagraphStyle(
+        "GESec", parent=styles["Heading2"], fontName="Helvetica-Bold",
+        fontSize=11, leading=14, textColor=colors.HexColor("#0F172A"),
+        alignment=1, spaceBefore=10, spaceAfter=6,
+    )
+    st_kpi_lbl = ParagraphStyle(
+        "GEKpiLbl", parent=styles["Normal"], fontName="Helvetica-Bold",
+        fontSize=7.5, leading=10, textColor=colors.HexColor("#64748B"), alignment=1,
+    )
+    st_kpi_val = ParagraphStyle(
+        "GEKpiVal", parent=styles["Normal"], fontName="Helvetica-Bold",
+        fontSize=12, leading=15, textColor=colors.HexColor("#0F172A"), alignment=1,
+    )
+    st_kpi_sub = ParagraphStyle(
+        "GEKpiSub", parent=styles["Normal"], fontName="Helvetica",
+        fontSize=7.5, leading=10, textColor=colors.HexColor("#475569"), alignment=1,
+    )
+    st_foot = ParagraphStyle(
+        "GEFoot", parent=styles["Normal"], fontName="Helvetica-Oblique",
+        fontSize=7.8, leading=10, textColor=colors.HexColor("#64748B"), alignment=1, spaceBefore=8,
+    )
+
+    story = []
+    usable_w = letter[0] - 2.8 * cm
+
+    # Encabezado corporativo
+    banner_tbl = Table(
+        [
+            [Paragraph("GUARDIÁN ENERGÉTICO RD v2.0 — HISTORIAL Y HÁBITOS DE CONSUMO", st_banner_title)],
+            [Paragraph(
+                f"Dispositivo: <b>{device_id}</b> &nbsp;|&nbsp; Período: {fecha_ini_txt} al {fecha_fin_txt} &nbsp;|&nbsp; "
+                f"Filtro: {filtro_activo} &nbsp;|&nbsp; Generado: {ahora_rd().strftime('%d/%m/%Y %H:%M (RD)')}",
+                st_banner_sub,
+            )],
+        ],
+        colWidths=[usable_w],
+    )
+    banner_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#0F172A")),
+        ("TOPPADDING", (0, 0), (-1, 0), 10),
+        ("BOTTOMPADDING", (0, 1), (-1, 1), 10),
+        ("LEFTPADDING", (0, 0), (-1, -1), 10),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+    ]))
+    story.append(banner_tbl)
+    story.append(Spacer(1, 10))
+
+    # Resumen del Período (4 tarjetas KPI)
+    costo_est = calcular_factura_bts1_rd(metricas["total_kwh"], cfg_tarifa)
+    proy_30 = metricas["prom_general"] * 30.0
+    umbral_b = float(cfg_tarifa["umbral_bts1"])
+
+    story.append(Paragraph("Resumen del Período y Hábitos de Consumo", st_sec))
+
+    def _kpi_cell(lbl: str, val: str, sub: str):
+        return [
+            Paragraph(lbl.upper(), st_kpi_lbl),
+            Paragraph(val, st_kpi_val),
+            Paragraph(sub, st_kpi_sub),
+        ]
+
+    kpi_tbl = Table(
+        [[
+            _kpi_cell(f"Consumo Total ({metricas['n_dias']} días)", f"{metricas['total_kwh']:,.1f} kWh", f"Est. {cfg_tarifa['distribuidora_activa']}: RD$ {costo_est:,.2f}"),
+            _kpi_cell("Día Pico de Consumo", f"{metricas['max_kwh']:.0f} kWh", metricas["max_fecha"]),
+            _kpi_cell("Promedios (L-V / S-D)", f"{metricas['prom_lv']:.1f} / {metricas['prom_sd']:.1f} kWh", f"General: {metricas['prom_general']:.1f} kWh/día"),
+            _kpi_cell("Proyección 30 Días", f"{proy_30:,.0f} kWh", f"Límite BTS-1: {umbral_b:.0f} kWh"),
+        ]],
+        colWidths=[usable_w / 4.0] * 4,
+    )
+    kpi_tbl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
+        ("BOX", (0, 0), (-1, -1), 0.8, colors.HexColor("#CBD5E1")),
+        ("INNERGRID", (0, 0), (-1, -1), 0.6, colors.HexColor("#E2E8F0")),
+        ("TOPPADDING", (0, 0), (-1, -1), 8),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+    ]))
+    story.append(kpi_tbl)
+    story.append(Spacer(1, 8))
+
+    # Desglose por Categoría
+    if filas_cat:
+        story.append(Paragraph("Desglose por Categoría", st_sec))
+        cat_data = [["Categoría", "Días", "Total (kWh)", "% del Total"]]
+        for fc in filas_cat:
+            cat_data.append([str(fc["Categoría"]), str(fc["Días"]), f"{float(fc['Total (kWh)']):,.1f}", str(fc["% del Total"])])
+        cat_tbl = Table(cat_data, colWidths=[usable_w * 0.42, usable_w * 0.16, usable_w * 0.21, usable_w * 0.21])
+        cat_tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1E3A8A")),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, -1), 8.5),
+            ("ALIGN", (1, 0), (-1, -1), "CENTER"),
+            ("ALIGN", (0, 1), (0, -1), "LEFT"),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+            ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+            ("TOPPADDING", (0, 0), (-1, -1), 4),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ]))
+        story.append(cat_tbl)
+        story.append(Spacer(1, 8))
+
+    # Tabla Detallada Día por Día
+    story.append(Paragraph(f"Histórico de Consumo Diario ({fecha_ini_txt} al {fecha_fin_txt})", st_sec))
+    cols_pdf = list(df_export.columns)
+    hist_data = [cols_pdf]
+    for _, rd in df_export.iterrows():
+        hist_data.append([
+            str(rd["Fecha"]),
+            str(rd["Día"]),
+            str(rd["Etiqueta"]),
+            f"{float(rd['EDE (kWh)']):,.2f}",
+            f"{float(rd['Inversor (kWh)']):,.2f}",
+            f"{float(rd['Inversor (h)']):,.2f}",
+            str(rd["Categoría"]),
+        ])
+
+    if not df_export.empty:
+        hist_data.append([
+            "TOTAL",
+            f"{len(df_export)} días",
+            "—",
+            f"{df_export['EDE (kWh)'].sum():,.2f}",
+            f"{df_export['Inversor (kWh)'].sum():,.2f}",
+            f"{df_export['Inversor (h)'].sum():,.2f}",
+            f"Prom: {df_export['EDE (kWh)'].mean():,.2f} kWh/día",
+        ])
+
+    col_ws = [
+        usable_w * 0.14, usable_w * 0.13, usable_w * 0.11,
+        usable_w * 0.13, usable_w * 0.15, usable_w * 0.12, usable_w * 0.22,
+    ]
+    hist_tbl = Table(hist_data, colWidths=col_ws, repeatRows=1)
+    tbl_style = [
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1E3A8A")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE", (0, 0), (-1, -1), 8),
+        ("ALIGN", (0, 0), (-1, 0), "CENTER"),
+        ("ALIGN", (0, 1), (2, -1), "CENTER"),
+        ("ALIGN", (3, 1), (5, -1), "RIGHT"),
+        ("ALIGN", (6, 1), (6, -1), "LEFT"),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -2), [colors.white, colors.HexColor("#F8FAFC")]),
+        ("GRID", (0, 0), (-1, -1), 0.45, colors.HexColor("#CBD5E1")),
+        ("TOPPADDING", (0, 0), (-1, -1), 3.5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3.5),
+    ]
+    if not df_export.empty:
+        tbl_style.extend([
+            ("BACKGROUND", (0, -1), (-1, -1), colors.HexColor("#E2E8F0")),
+            ("FONTNAME", (0, -1), (-1, -1), "Helvetica-Bold"),
+            ("LINEABOVE", (0, -1), (-1, -1), 1.0, colors.HexColor("#1E3A8A")),
+        ])
+    hist_tbl.setStyle(TableStyle(tbl_style))
+    story.append(hist_tbl)
+
+    story.append(Paragraph(
+        "Este reporte corresponde al monitoreo registrado por Guardián Energético RD v2.0. "
+        "Los costos estimados en RD$ son referenciales según la tabla BTS-1 configurada.",
+        st_foot,
+    ))
+
+    doc.build(story)
+    return buf.getvalue(), None
+
+
+# ==================== INICIALIZACIÓN DE ESTADO DE SESIÓN ====================
+def inicializar_estado() -> None:
+    defaults = {
+        "autenticado": True,
+        "usuario_actual": "Propietario Demo",
+        "vista_actual": "panel",
+        "origen_datos": "Simulador interactivo (sin hardware)",
+        "device_id": "ESP32_RD_001",
+        "supabase_url": obtener_credencial_default("SUPABASE_URL"),
+        "supabase_key": obtener_credencial_default("SUPABASE_KEY"),
+        "distribuidora_activa": DEFAULT_TARIFA_BTS1["distribuidora_activa"],
+        "limite_t1": DEFAULT_TARIFA_BTS1["limite_t1"],
+        "tarifa_t1": DEFAULT_TARIFA_BTS1["tarifa_t1"],
+        "limite_t2": DEFAULT_TARIFA_BTS1["limite_t2"],
+        "tarifa_t2": DEFAULT_TARIFA_BTS1["tarifa_t2"],
+        "umbral_bts1": DEFAULT_TARIFA_BTS1["umbral_bts1"],
+        "tarifa_t3": DEFAULT_TARIFA_BTS1["tarifa_t3"],
+        "tarifa_alta_rd": DEFAULT_TARIFA_BTS1["tarifa_alta_rd"],
+        "limite_cf_bajo": DEFAULT_TARIFA_BTS1["limite_cf_bajo"],
+        "cargo_fijo_bajo": DEFAULT_TARIFA_BTS1["cargo_fijo_bajo"],
+        "cargo_fijo_alto": DEFAULT_TARIFA_BTS1["cargo_fijo_alto"],
+        "nombre_k1": "Calentador de Agua (Relé K1)",
+        "nombre_k2": "Aire Secundario (Relé K2)",
+        "nombre_k3": "Bomba / Motor 1-3 HP (Relé K3)",
+        "nombre_k4": "Contactor General 63A (Relé K4)",
+        "sim_fuente": "EDE",
+        "sim_kwh": 445.0,
+        "sim_dia": 21,
+        "sim_v_l1": 119.6,
+        "sim_v_l2": 120.4,
+        "sim_i_l1": 16.5,
+        "sim_i_l2": 14.8,
+        "sim_i_motor": 12.0,
+        "sim_temp_c": 34.5,
+        "temp_alerta_c": 55.0,
+        "dia_corte_ciclo": 1,
+        "timeout_offline_s": 90,
+        "auto_refresh_s": 0,
+        "ventana_red_horas": 6,
+        "nube_cargada_device": "",
+        "modo_dial": "proyeccion",
+        "sim_sobre_700_kwh": 750,
+        "modo_automatico": True,
+        "manual_k1": True,
+        "manual_k2": False,
+        "manual_k3": True,
+        "manual_k4": True,
+        "motor_falla_latched": False,
+    }
+    for k, v in defaults.items():
+        if k not in st.session_state:
+            st.session_state[k] = v
+
+
+inicializar_estado()
+
+
+# ==================== PANTALLA DE INICIO DE SESIÓN ====================
+def renderizar_login() -> None:
+    _, col_c, _ = st.columns([1, 1.3, 1])
+    with col_c:
+        st.markdown("<div style='height:1.5rem;'></div>", unsafe_allow_html=True)
+        st.markdown(obtener_logo_svg(modo_oscuro=False), unsafe_allow_html=True)
+        with st.container(border=True):
+            st.subheader("Iniciar Sesión")
+            st.caption("Accede al monitoreo en tiempo real y control de contactores de tu instalación.")
+            with st.form("form_login"):
+                usuario = st.text_input("Usuario o correo", value="admin@guardianrd.com")
+                clave = st.text_input("Contraseña", value="guardian2026", type="password")
+                submitted = st.form_submit_button("Entrar al Panel", type="primary", use_container_width=True)
+                if submitted:
+                    if usuario.strip() and clave.strip():
+                        st.session_state["autenticado"] = True
+                        st.session_state["usuario_actual"] = usuario.split("@")[0].title()
+                        st.session_state["vista_actual"] = "panel"
+                        st.rerun()
+                    else:
+                        st.error("Ingresa un usuario y contraseña válidos.")
+            st.caption("Modo demostración listo para probar con las credenciales precargadas.")
+
+
+if not st.session_state["autenticado"]:
+    renderizar_login()
+    st.stop()
+
+
+# ==================== BARRA LATERAL (LOGO + NAVEGACIÓN + CIERRE DE SESIÓN) ====================
+with st.sidebar:
+    st.markdown(obtener_logo_svg(modo_oscuro=True), unsafe_allow_html=True)
+
+    st.markdown(
+        "<div style='font-size:0.74rem; font-weight:700; color:#94A3B8; margin-top:4px; margin-bottom:6px;'>NAVEGACIÓN</div>",
+        unsafe_allow_html=True,
+    )
+
+    nav_items = [
+        ("panel", "📊  Panel Principal"),
+        ("historial", "📈  Historial y Hábitos de Consumo"),
+        ("calidad", "⚡  Red Eléctrica"),
+        ("tarifas", "📋  Tabla de Referencia de Tarifas"),
+        ("simulador", "🧪  Simulador"),
+        ("configuracion", "⚙️  Configuración"),
+    ]
+    for key_vista, etiqueta in nav_items:
+        tipo_btn = "primary" if st.session_state["vista_actual"] == key_vista else "secondary"
+        if st.button(etiqueta, key=f"nav_{key_vista}", type=tipo_btn, use_container_width=True):
+            st.session_state["vista_actual"] = key_vista
+            st.rerun()
+
+    if st.session_state["origen_datos"] == "Lectura en vivo desde Supabase":
+        if st.button("🔄  Actualizar Lectura", key="btn_refresh_sb", use_container_width=True):
+            st.rerun()
+        opciones_ref = {0: "Auto-refresco: Off", 15: "Auto-refresco: 15 s", 30: "Auto-refresco: 30 s", 60: "Auto-refresco: 60 s"}
+        sel_ref = st.selectbox(
+            "Auto-refresco",
+            options=list(opciones_ref.keys()),
+            format_func=lambda x: opciones_ref[x],
+            index=list(opciones_ref.keys()).index(int(st.session_state.get("auto_refresh_s", 0))),
+            key="sel_auto_refresh_sb",
+            label_visibility="collapsed",
+        )
+        st.session_state["auto_refresh_s"] = int(sel_ref)
+
+    st.markdown("<hr style='margin:12px 0; border-color:rgba(148,163,184,0.22);'>", unsafe_allow_html=True)
+    if st.button("🚪  Cerrar Sesión", key="btn_logout", use_container_width=True):
+        st.session_state["autenticado"] = False
+        st.rerun()
+
+    st.caption("Estimación tarifaria referencial sujeta al pliego vigente de la EDE.")
+
+
+# ==================== OBTENCIÓN / CÁLCULO DE LECTURA ACTUAL ====================
+lectura: dict | None = None
+historico_db: list[dict] = []
+eventos_db: list[dict] = []
+config_reles: dict | None = None
+dispositivo_db: dict | None = None
+usando_datos_vivos = False
+aviso_conexion: str | None = None
+
+cliente_sb = obtener_cliente_supabase(
+    st.session_state["supabase_url"],
+    st.session_state["supabase_key"],
+)
+
+if st.session_state["origen_datos"] == "Lectura en vivo desde Supabase":
+    if cliente_sb is None:
+        aviso_conexion = (
+            "Configura la URL y la clave Anon de Supabase en **⚙️ Configuración** "
+            "(o en `.streamlit/secrets.toml`) para leer datos en vivo. Mostrando simulador temporalmente."
+        )
+    else:
+        lectura, historico_db, eventos_db, config_reles, dispositivo_db, err_sb = leer_datos_supabase(
+            cliente_sb,
+            st.session_state["device_id"],
+            horas_ventana=int(st.session_state.get("ventana_red_horas", 6)),
+        )
+        if dispositivo_db is not None and st.session_state.get("nube_cargada_device") != st.session_state["device_id"]:
+            aplicar_config_nube_a_sesion(dispositivo_db)
+            st.session_state["nube_cargada_device"] = st.session_state["device_id"]
+
+        if err_sb:
+            aviso_conexion = f"No se pudo consultar Supabase: `{err_sb}`. Mostrando simulador temporalmente."
+        elif lectura is None:
+            aviso_conexion = (
+                f"Aún no hay telemetría en Supabase para `{st.session_state['device_id']}`. "
+                "Mostrando simulador temporalmente."
+            )
+        else:
+            usando_datos_vivos = True
+
+if lectura is None:
+    v_l1_s = float(st.session_state["sim_v_l1"])
+    v_l2_s = float(st.session_state["sim_v_l2"])
+    i_l1_s = float(st.session_state["sim_i_l1"])
+    i_l2_s = float(st.session_state["sim_i_l2"])
+    fuente_s = str(st.session_state["sim_fuente"])
+    kwh_s = float(st.session_state["sim_kwh"])
+    dia_s = int(st.session_state["sim_dia"])
+    i_motor_s = float(st.session_state["sim_i_motor"])
+    temp_s = float(st.session_state.get("sim_temp_c", 34.5))
+    umbral = float(st.session_state["umbral_bts1"])
+
+    dif_v_s = abs(v_l1_s - v_l2_s)
+    i_neutro_s = abs(i_l1_s - i_l2_s)
+    i_max_s = max(i_l1_s, i_l2_s)
+    desb_s = (abs(i_l1_s - i_l2_s) / i_max_s * 100.0) if i_max_s > 0.5 else 0.0
+    proy_s = (kwh_s / max(1, dia_s)) * 30.0
+
+    falla_volt_s = v_l1_s < 95.0 or v_l1_s > 135.0 or v_l2_s < 95.0 or v_l2_s > 135.0
+    falla_neutro_s = dif_v_s > 18.0
+    falla_desb_s = desb_s > 25.0
+    if i_motor_s > 32.0:
+        st.session_state["motor_falla_latched"] = True
+    falla_motor_s = bool(st.session_state["motor_falla_latched"]) or (i_motor_s > 32.0)
+
+    corte_700_s = fuente_s == "EDE" and kwh_s >= umbral
+    corte_gral_s = falla_volt_s or falla_neutro_s
+    corte_cargas_s = corte_gral_s or (fuente_s == "INVERSOR") or corte_700_s
+
+    if st.session_state["modo_automatico"]:
+        r4_s = not corte_gral_s
+        r1_s = not corte_cargas_s
+        r2_s = not corte_cargas_s and (proy_s < umbral * 0.96)
+        r3_s = not corte_cargas_s and not falla_motor_s
+    else:
+        r4_s = (not corte_gral_s) and bool(st.session_state["manual_k4"])
+        r1_s = r4_s and bool(st.session_state["manual_k1"])
+        r2_s = r4_s and bool(st.session_state["manual_k2"])
+        r3_s = r4_s and (not falla_motor_s) and bool(st.session_state["manual_k3"])
+
+    factor_cargas = 0.35 + (0.25 if r1_s else 0.0) + (0.20 if r2_s else 0.0) + (0.20 if r3_s else 0.0)
+    if not r4_s:
+        factor_cargas = 0.0
+    pot_kw_s = ((v_l1_s * i_l1_s) + (v_l2_s * i_l2_s)) * 0.92 * factor_cargas / 1000.0
+    _, _, _, cod_sim = calcular_pilotos_led(
+        falla_neutro_s, falla_volt_s, falla_motor_s, fuente_s, kwh_s, umbral,
+        falla_desb_s, temp_s >= float(st.session_state.get("temp_alerta_c", 55.0)), False,
+    )
+
+    lectura = {
+        "timestamp": ahora_rd().isoformat(),
+        "fuente_energia": fuente_s,
+        "v_l1": v_l1_s,
+        "v_l2": v_l2_s,
+        "i_l1": round(i_l1_s * factor_cargas, 2),
+        "i_l2": round(i_l2_s * factor_cargas, 2),
+        "i_neutro_est": round(i_neutro_s * factor_cargas, 2),
+        "desbalance_corriente_pct": round(desb_s, 1),
+        "diferencia_voltaje_v": round(dif_v_s, 1),
+        "potencia_kw": round(pot_kw_s, 2),
+        "fp_promedio": 0.92,
+        "kwh_ciclo_ede": kwh_s,
+        "kwh_ciclo_inversor": 4.2 if fuente_s == "INVERSOR" else 0.0,
+        "proyeccion_kwh_mes": round(proy_s, 1),
+        "estado_rele_1": r1_s,
+        "estado_rele_2": r2_s,
+        "estado_rele_3": r3_s,
+        "estado_rele_4": r4_s,
+        "falla_voltaje": falla_volt_s,
+        "falla_neutro_flotante": falla_neutro_s,
+        "falla_desbalance": falla_desb_s,
+        "falla_motor_rotor_bloqueado": falla_motor_s,
+        "temp_gabinete_c": temp_s,
+        "codigo_estado": cod_sim,
+    }
+
+
+# ==================== EXTRACCIÓN DE VARIABLES, HEARTBEAT Y COSTOS ====================
+cfg_tarifa = obtener_parametros_tarifa()
+umbral_bts1 = cfg_tarifa["umbral_bts1"]
+tarifa_alta = cfg_tarifa["tarifa_alta_rd"]
+temp_alerta_c = float(st.session_state.get("temp_alerta_c", 55.0))
+timeout_offline_s = int(st.session_state.get("timeout_offline_s", 90))
+
+fuente_actual = str(lectura.get("fuente_energia", "EDE"))
+v_l1 = float(lectura.get("v_l1", 120.0))
+v_l2 = float(lectura.get("v_l2", 120.0))
+i_l1 = float(lectura.get("i_l1", 0.0))
+i_l2 = float(lectura.get("i_l2", 0.0))
+i_neutro = float(lectura.get("i_neutro_est", abs(i_l1 - i_l2)))
+desb_pct = float(lectura.get("desbalance_corriente_pct", 0.0))
+dif_v = float(lectura.get("diferencia_voltaje_v", abs(v_l1 - v_l2)))
+pot_kw = float(lectura.get("potencia_kw", 0.0))
+fp_prom = float(lectura.get("fp_promedio", 0.92))
+kwh_ede = float(lectura.get("kwh_ciclo_ede", 0.0))
+kwh_inv = float(lectura.get("kwh_ciclo_inversor", 0.0))
+proy_kwh = float(lectura.get("proyeccion_kwh_mes", kwh_ede))
+
+temp_raw = lectura.get("temp_gabinete_c")
+temp_gabinete_c = float(temp_raw) if temp_raw is not None else None
+falla_temp = (temp_gabinete_c is not None) and (temp_gabinete_c >= temp_alerta_c)
+
+falla_volt = bool(lectura.get("falla_voltaje", False))
+falla_neutro = bool(lectura.get("falla_neutro_flotante", False))
+falla_desb = bool(lectura.get("falla_desbalance", False)) or (desb_pct > 25.0)
+falla_motor = bool(lectura.get("falla_motor_rotor_bloqueado", False))
+
+ts_lectura_txt = formatear_timestamp_rd(lectura.get("timestamp"))
+segundos_antiguedad = calcular_antiguedad_segundos(lectura.get("timestamp")) if usando_datos_vivos else 0.0
+equipo_offline = bool(
+    usando_datos_vivos and segundos_antiguedad is not None and segundos_antiguedad > float(timeout_offline_s)
+)
+
+led_verde_on, led_ambar_on, led_rojo_on, codigo_calc = calcular_pilotos_led(
+    falla_neutro, falla_volt, falla_motor, fuente_actual, kwh_ede, umbral_bts1,
+    falla_desb, falla_temp, equipo_offline,
+)
+codigo_estado_actual = "SIN_CONEXION" if equipo_offline else str(lectura.get("codigo_estado") or codigo_calc)
+
+costo_actual_rd, desglose_actual = desglosar_factura_bts1_rd(kwh_ede, cfg_tarifa)
+costo_proy_rd, desglose_proy = desglosar_factura_bts1_rd(proy_kwh, cfg_tarifa)
+costo_prom_kwh = (costo_actual_rd / kwh_ede) if kwh_ede > 0 else 0.0
+
+if proy_kwh <= umbral_bts1:
+    escenario_sin_guardian = max(umbral_bts1 + 15.0, proy_kwh * 1.15)
+    ahorro_rd = max(0.0, calcular_factura_bts1_rd(escenario_sin_guardian, cfg_tarifa) - costo_proy_rd)
+else:
+    ahorro_rd = max(0.0, costo_proy_rd - calcular_factura_bts1_rd(umbral_bts1 - 15.0, cfg_tarifa))
+
+
+# ==================== BANNER SUPERIOR REUTILIZABLE ====================
+def renderizar_banner_estado() -> None:
+    if aviso_conexion:
+        st.info(aviso_conexion)
+
+    if equipo_offline:
+        clase, icono = "status-offline", "📡"
+        texto = (
+            f"EQUIPO SIN CONEXIÓN ({st.session_state['device_id']}) · "
+            f"Último reporte {formatear_antiguedad(segundos_antiguedad)} — Controles remotos pausados"
+        )
+    elif falla_neutro:
+        clase, icono = "status-danger", "🚨"
+        texto = f"ALERTA CRÍTICA: POSIBLE NEUTRO FLOTANTE (ΔV = {dif_v:.1f} V) | CORTE GENERAL ACTIVO"
+    elif falla_volt:
+        clase, icono = "status-danger", "🚨"
+        texto = f"PROTECCIÓN DE VOLTAJE ACTIVA | L1: {v_l1:.1f}V · L2: {v_l2:.1f}V"
+    elif falla_motor:
+        clase, icono = "status-danger", "🚨"
+        texto = f"MOTOR 1-3 HP PROTEGIDO (ROTOR BLOQUEADO) | L1: {v_l1:.1f}V · L2: {v_l2:.1f}V"
+    elif falla_temp:
+        clase, icono = "status-danger", "🌡️"
+        texto = f"ALERTA TÉRMICA EN GABINETE ({temp_gabinete_c:.1f} °C ≥ {temp_alerta_c:.0f} °C) | Revisar ventilación"
+    elif fuente_actual == "INVERSOR":
+        clase, icono = "status-warn", "🔋"
+        texto = f"MODO INVERSOR ACTIVO · CARGAS PESADAS PAUSADAS | L1: {v_l1:.1f}V · L2: {v_l2:.1f}V"
+    elif kwh_ede >= umbral_bts1 or proy_kwh > umbral_bts1:
+        clase, icono = "status-warn", "⚠️"
+        texto = f"CONECTADO A RED EDE · RIESGO UMBRAL {umbral_bts1:.0f} kWh | L1: {v_l1:.1f}V · L2: {v_l2:.1f}V"
+    else:
+        clase, icono = "status-ok", "✅"
+        texto = f"CONECTADO A RED EDE | L1: {v_l1:.1f}V · L2: {v_l2:.1f}V"
+
+    if usando_datos_vivos:
+        latido = "🔴 Offline" if equipo_offline else f"🟢 En línea ({formatear_antiguedad(segundos_antiguedad)})"
+        pill = f"{latido} · 🕒 {ts_lectura_txt}"
+    else:
+        pill = f"🧪 Simulador · 🕒 {ts_lectura_txt}"
+
+    st.markdown(
+        limpiar_html(
+            f"""
+            <div class="status-banner {clase}">
+                <span>{icono} &nbsp;{texto}</span>
+                <span class="status-pill">{pill}</span>
+            </div>
+            """
+        ),
+        unsafe_allow_html=True,
+    )
+
+
+# ==================== ACCIÓN DE TOGGLE DE CONTACTORES ====================
+def actualizar_contactor(canal: int, nuevo_valor: bool) -> None:
+    if usando_datos_vivos and cliente_sb is not None:
+        payload = {
+            "modo_automatico": False,
+            f"rele_{canal}_objetivo": bool(nuevo_valor),
+        }
+        if enviar_comando_supabase(cliente_sb, st.session_state["device_id"], payload):
+            st.toast(f"Comando enviado a Relé K{canal}: {'ENCENDIDO' if nuevo_valor else 'APAGADO'}")
+    else:
+        st.session_state["modo_automatico"] = False
+        st.session_state[f"manual_k{canal}"] = bool(nuevo_valor)
+        st.toast(f"Relé K{canal} cambiado a {'ENCENDIDO' if nuevo_valor else 'APAGADO'} (Control Manual)")
+
+
+# ==================== VISTA 1: PANEL PRINCIPAL (ESTILO APP MÓVIL + PC) ====================
+def vista_panel_principal() -> None:
+    renderizar_banner_estado()
+
+    col_izq, col_der = st.columns([1.08, 1.0], gap="large")
+
+    # ---- COLUMNA IZQUIERDA: BOTONES MEJORADOS + MEDIDOR INTACTO + CUADRO SEGÚN SELECCIÓN ----
+    with col_izq:
+        with st.container(border=True):
+            st.markdown('<div class="dial-selector-hint">Selecciona la vista del medidor</div>', unsafe_allow_html=True)
+
+            modo_dial = st.session_state.get("modo_dial", "proyeccion")
+            if modo_dial not in ("proyeccion", "acumulado", "sobre_700"):
+                modo_dial = "proyeccion"
+                st.session_state["modo_dial"] = "proyeccion"
+
+            # Fila 1: Proyección de Cierre y Consumo Acumulado (botones pill modernos)
+            b_col1, b_col2 = st.columns(2, gap="small")
+            with b_col1:
+                if st.button(
+                    "📈 Proyección de Cierre",
+                    key="btn_dial_proyeccion",
+                    type="primary" if modo_dial == "proyeccion" else "secondary",
+                    use_container_width=True,
+                ):
+                    st.session_state["modo_dial"] = "proyeccion"
+                    st.rerun()
+            with b_col2:
+                if st.button(
+                    "⚡ Consumo Acumulado",
+                    key="btn_dial_acumulado",
+                    type="primary" if modo_dial == "acumulado" else "secondary",
+                    use_container_width=True,
+                ):
+                    st.session_state["modo_dial"] = "acumulado"
+                    st.rerun()
+
+            # Fila 2: Botón destacado para visualizar proyección por encima de los 700 kWh
+            if st.button(
+                f"🚨 Proyección > {umbral_bts1:.0f} kWh (Sin Subsidio)",
+                key="btn_dial_sobre_700",
+                type="primary" if modo_dial == "sobre_700" else "secondary",
+                use_container_width=True,
+            ):
+                st.session_state["modo_dial"] = "sobre_700"
+                st.rerun()
+
+            # Lógica de datos de la gráfica (sin tocar la función del velocímetro) y del cuadro único debajo
+            min_sobre = int(umbral_bts1) + 1
+            max_sobre = max(850, min_sobre + 149)
+            valor_banner_ahorro = ahorro_rd
+            en_riesgo_banner = proy_kwh > umbral_bts1
+
+            if modo_dial == "acumulado":
+                sub_pie = f"Proyección mensual estimada: {proy_kwh:.0f} kWh"
+                svg_html = generar_svg_velocimetro(
+                    kwh_ede,
+                    "Consumo Acumulado",
+                    "del Ciclo (kWh)",
+                    sub_pie,
+                )
+                kpi_html = f"""
+                <div class="kpi-single">
+                  <div class="kpi-box">
+                    <div class="kpi-label">Consumo Acumulado Actual</div>
+                    <div class="kpi-value">RD$ {costo_actual_rd:,.2f}</div>
+                    <div class="kpi-sub">({kwh_ede:.1f} kWh · Prom: RD$ {costo_prom_kwh:.2f}/kWh)</div>
+                  </div>
+                </div>
+                """
+                mostrar_slider_sobre700 = False
+                nota_sobre700 = None
+                desglose_activo = desglose_actual
+                titulo_desglose = f"Consumo acumulado ({kwh_ede:.1f} kWh)"
+                total_desglose = costo_actual_rd
+                kwh_desglose = kwh_ede
+
+            elif modo_dial == "sobre_700":
+                if proy_kwh > umbral_bts1:
+                    kwh_alta = proy_kwh
+                    sub_pie = f"Proyección real sobre {umbral_bts1:.0f} kWh · Sin subsidio BTS1"
+                    mostrar_slider_sobre700 = False
+                    nota_sobre700 = f"Mostrando tu proyección actual ({kwh_alta:.0f} kWh), que supera los {umbral_bts1:.0f} kWh."
+                else:
+                    val_guardado = int(st.session_state.get("sim_sobre_700_kwh", min(max_sobre, int(umbral_bts1) + 50)))
+                    val_guardado = max(min_sobre, min(max_sobre, val_guardado))
+                    st.session_state["sim_sobre_700_kwh"] = val_guardado
+                    kwh_alta = float(val_guardado)
+                    sub_pie = f"Escenario > {umbral_bts1:.0f} kWh · Sin subsidio BTS1"
+                    mostrar_slider_sobre700 = True
+                    nota_sobre700 = (
+                        f"Escenario simulado: +{kwh_alta - umbral_bts1:.0f} kWh sobre el límite "
+                        f"(tu proyección actual es {proy_kwh:.0f} kWh)."
+                    )
+
+                costo_alta_rd, desglose_alta = desglosar_factura_bts1_rd(kwh_alta, cfg_tarifa)
+                costo_prom_alta = (costo_alta_rd / kwh_alta) if kwh_alta > 0 else 0.0
+                costo_en_limite = calcular_factura_bts1_rd(umbral_bts1, cfg_tarifa)
+                sobrecosto_rd = max(0.0, costo_alta_rd - costo_en_limite)
+                desglose_activo = desglose_alta
+                titulo_desglose = f"Escenario > {umbral_bts1:.0f} kWh ({kwh_alta:.1f} kWh)"
+                total_desglose = costo_alta_rd
+                kwh_desglose = kwh_alta
+
+                svg_html = generar_svg_velocimetro(
+                    kwh_alta,
+                    f"Proyección > {umbral_bts1:.0f} kWh",
+                    "Sin Subsidio (kWh)",
+                    sub_pie,
+                )
+                kpi_html = f"""
+                <div class="kpi-single">
+                  <div class="kpi-box highlight-danger">
+                    <div class="kpi-label">Factura Proyectada (&gt; {umbral_bts1:.0f} kWh)</div>
+                    <div class="kpi-value">RD$ {costo_alta_rd:,.2f}</div>
+                    <div class="kpi-sub">({kwh_alta:.1f} kWh · Prom: RD$ {costo_prom_alta:.2f}/kWh · +RD$ {sobrecosto_rd:,.2f} vs. {umbral_bts1:.0f} kWh)</div>
+                  </div>
+                </div>
+                """
+                valor_banner_ahorro = sobrecosto_rd
+                en_riesgo_banner = True
+
+            else:  # "proyeccion"
+                sub_pie = f"Límite subsidiado BTS1: {umbral_bts1:.0f} kWh · Restan {max(0.0, umbral_bts1 - kwh_ede):.1f} kWh"
+                svg_html = generar_svg_velocimetro(
+                    proy_kwh,
+                    "Proyección de Cierre",
+                    "de Mes (kWh)",
+                    sub_pie,
+                )
+                clase_proy = "highlight-ok" if proy_kwh <= umbral_bts1 else "highlight-danger"
+                sub_proy = (
+                    "(Subsidio BTS1 a salvo)"
+                    if proy_kwh <= umbral_bts1
+                    else f"(Supera los {umbral_bts1:.0f} kWh · Sin subsidio)"
+                )
+                kpi_html = f"""
+                <div class="kpi-single">
+                  <div class="kpi-box {clase_proy}">
+                    <div class="kpi-label">Factura Proyectada</div>
+                    <div class="kpi-value">RD$ {costo_proy_rd:,.2f}</div>
+                    <div class="kpi-sub">{sub_proy}</div>
+                  </div>
+                </div>
+                """
+                mostrar_slider_sobre700 = False
+                nota_sobre700 = None
+                desglose_activo = desglose_proy
+                titulo_desglose = f"Proyección mensual ({proy_kwh:.1f} kWh)"
+                total_desglose = costo_proy_rd
+                kwh_desglose = proy_kwh
+
+            # Render de la gráfica intacta y del cuadro único correspondiente
+            st.markdown(svg_html, unsafe_allow_html=True)
+            st.markdown(limpiar_html(kpi_html), unsafe_allow_html=True)
+
+            if desglose_activo:
+                prom_activo = (total_desglose / kwh_desglose) if kwh_desglose > 0 else 0.0
+                with st.expander(f"🧾 Ver desglose del cálculo — {titulo_desglose}", expanded=False):
+                    df_desg = pd.DataFrame(desglose_activo)
+                    st.dataframe(
+                        df_desg,
+                        use_container_width=True,
+                        hide_index=True,
+                        column_config={
+                            "kWh aplicados": st.column_config.NumberColumn(format="%.2f"),
+                            "Tarifa (RD$/kWh)": st.column_config.NumberColumn(format="RD$ %.2f"),
+                            "Subtotal (RD$)": st.column_config.NumberColumn(format="RD$ %.2f"),
+                        },
+                    )
+                    st.caption(
+                        f"Total: **RD$ {total_desglose:,.2f}** ÷ **{kwh_desglose:.1f} kWh** = "
+                        f"precio promedio ponderado de **RD$ {prom_activo:.2f}/kWh**."
+                    )
+
+            if modo_dial == "sobre_700":
+                if nota_sobre700:
+                    st.markdown(limpiar_html(f'<div class="sobre700-note">{nota_sobre700}</div>'), unsafe_allow_html=True)
+                if mostrar_slider_sobre700:
+                    st.slider(
+                        f"Ajustar escenario (> {umbral_bts1:.0f} kWh)",
+                        min_value=min_sobre,
+                        max_value=max_sobre,
+                        step=1,
+                        key="sim_sobre_700_kwh",
+                    )
+
+            st.markdown(
+                limpiar_html(
+                    f"""
+                    <div class="mini-strip">
+                      <div class="mini-tile">
+                        <div class="mini-tile-label">Potencia Actual</div>
+                        <div class="mini-tile-val">{pot_kw:.2f} kW</div>
+                      </div>
+                      <div class="mini-tile">
+                        <div class="mini-tile-label">Factor Potencia</div>
+                        <div class="mini-tile-val">{fp_prom:.2f}</div>
+                      </div>
+                      <div class="mini-tile">
+                        <div class="mini-tile-label">Desbalance L1/L2</div>
+                        <div class="mini-tile-val">{desb_pct:.1f}%</div>
+                      </div>
+                    </div>
+                    """
+                ),
+                unsafe_allow_html=True,
+            )
+
+            if not en_riesgo_banner:
+                st.markdown(
+                    limpiar_html(
+                        f"""
+                        <div class="savings-banner savings-ok">
+                          <span style="font-size:1.35rem;">💰</span>
+                          <span><strong>Ahorro Estimado: RD$ {valor_banner_ahorro:,.2f}</strong> — Evitando el salto tarifario de los {umbral_bts1:.0f} kWh</span>
+                        </div>
+                        """
+                    ),
+                    unsafe_allow_html=True,
+                )
+            else:
+                st.markdown(
+                    limpiar_html(
+                        f"""
+                        <div class="savings-banner savings-risk">
+                          <span style="font-size:1.35rem;">⚠️</span>
+                          <span><strong>Ahorro Potencial: RD$ {valor_banner_ahorro:,.2f}</strong> — Desconectando cargas no esenciales para cerrar bajo {umbral_bts1:.0f} kWh</span>
+                        </div>
+                        """
+                    ),
+                    unsafe_allow_html=True,
+                )
+
+    # ---- COLUMNA DERECHA: CONTROL DE CIRCUITOS (ENCENDER / APAGAR CONTACTORES) ----
+    with col_der:
+        with st.container(border=True):
+            h_col1, h_col2 = st.columns([1.15, 1.15])
+            with h_col1:
+                st.markdown("### Control de Circuitos")
+                st.caption("Enciende o apaga cada contactor desde tu teléfono u ordenador.")
+            with h_col2:
+                modo_auto_actual = (
+                    bool(config_reles.get("modo_automatico", True))
+                    if (usando_datos_vivos and config_reles is not None)
+                    else bool(st.session_state["modo_automatico"])
+                )
+                nuevo_auto = st.toggle(
+                    "Modo Automático",
+                    value=modo_auto_actual,
+                    disabled=equipo_offline,
+                    key="toggle_modo_auto_main",
+                )
+                if nuevo_auto != modo_auto_actual:
+                    if usando_datos_vivos and cliente_sb is not None:
+                        enviar_comando_supabase(
+                            cliente_sb, st.session_state["device_id"], {"modo_automatico": nuevo_auto}
+                        )
+                    else:
+                        st.session_state["modo_automatico"] = nuevo_auto
+                        if not nuevo_auto:
+                            st.session_state["manual_k1"] = bool(lectura["estado_rele_1"])
+                            st.session_state["manual_k2"] = bool(lectura["estado_rele_2"])
+                            st.session_state["manual_k3"] = bool(lectura["estado_rele_3"])
+                            st.session_state["manual_k4"] = bool(lectura["estado_rele_4"])
+                    st.rerun()
+
+            if equipo_offline:
+                st.warning("Equipo sin reporte reciente. Los interruptores se reactivarán al recuperar conexión.")
+
+            st.divider()
+
+            bloqueo_gral = falla_volt or falla_neutro or equipo_offline
+
+            def _es_pendiente(canal_num: int, estado_tel: bool) -> bool:
+                if not (usando_datos_vivos and config_reles is not None and not modo_auto_actual):
+                    return False
+                obj = config_reles.get(f"rele_{canal_num}_objetivo")
+                return (obj is not None) and (bool(obj) != bool(estado_tel))
+
+            circuitos = [
+                {
+                    "canal": 1,
+                    "nombre": st.session_state["nombre_k1"],
+                    "estado": bool(lectura.get("estado_rele_1", True)),
+                    "bloqueado": bloqueo_gral,
+                    "pendiente": _es_pendiente(1, bool(lectura.get("estado_rele_1", True))),
+                    "sub_on": "Guardián Activo · Encendido" if modo_auto_actual else "Manual · Encendido",
+                    "sub_off": (
+                        "Pausado por Protección / Inversor"
+                        if (modo_auto_actual and (fuente_actual == "INVERSOR" or kwh_ede >= umbral_bts1))
+                        else "Apagado"
+                    ),
+                },
+                {
+                    "canal": 2,
+                    "nombre": st.session_state["nombre_k2"],
+                    "estado": bool(lectura.get("estado_rele_2", True)),
+                    "bloqueado": bloqueo_gral,
+                    "pendiente": _es_pendiente(2, bool(lectura.get("estado_rele_2", True))),
+                    "sub_on": "Ciclado Térmico · Encendido" if modo_auto_actual else "Manual · Encendido",
+                    "sub_off": "Ciclado Térmico · En pausa" if modo_auto_actual else "Apagado",
+                },
+                {
+                    "canal": 3,
+                    "nombre": st.session_state["nombre_k3"],
+                    "estado": bool(lectura.get("estado_rele_3", True)),
+                    "bloqueado": bloqueo_gral or falla_motor,
+                    "pendiente": _es_pendiente(3, bool(lectura.get("estado_rele_3", True))),
+                    "sub_on": "Encendido · Sin rotor bloqueado",
+                    "sub_off": "BLOQUEADO · Rotor trabado" if falla_motor else "Apagado",
+                    "es_falla": falla_motor,
+                },
+                {
+                    "canal": 4,
+                    "nombre": st.session_state["nombre_k4"],
+                    "estado": bool(lectura.get("estado_rele_4", True)),
+                    "bloqueado": bloqueo_gral,
+                    "pendiente": _es_pendiente(4, bool(lectura.get("estado_rele_4", True))),
+                    "sub_on": "Cerrado · Protección Voltaje/Neutro OK",
+                    "sub_off": "ABIERTO POR FALLA CRÍTICA" if (falla_volt or falla_neutro) else "Abierto manualmente",
+                    "es_falla": falla_volt or falla_neutro,
+                },
+            ]
+
+            for idx, circ in enumerate(circuitos):
+                c_txt, c_tog = st.columns([3.2, 1.0])
+                es_falla = circ.get("es_falla", False)
+                sub_texto = circ["sub_on"] if circ["estado"] else circ["sub_off"]
+                clase_sub = (
+                    "circuit-sub-fault"
+                    if es_falla
+                    else ("circuit-sub-on" if circ["estado"] else "circuit-sub-off")
+                )
+                badge_pend = '<span class="badge-pending">⏳ Aplicando...</span>' if circ["pendiente"] else ""
+                with c_txt:
+                    st.markdown(
+                        f'<div class="circuit-title">{circ["nombre"]}{badge_pend}</div>'
+                        f'<div class="{clase_sub}">{sub_texto}</div>',
+                        unsafe_allow_html=True,
+                    )
+                with c_tog:
+                    val_tog = st.toggle(
+                        f"K{circ['canal']}",
+                        value=circ["estado"],
+                        disabled=circ["bloqueado"],
+                        key=f"tog_circuito_k{circ['canal']}",
+                        label_visibility="collapsed",
+                    )
+                    if val_tog != circ["estado"] and not circ["bloqueado"]:
+                        actualizar_contactor(circ["canal"], val_tog)
+                        st.rerun()
+                if idx < len(circuitos) - 1:
+                    st.markdown("<hr style='margin:8px 0; border-color:#F1F5F9;'>", unsafe_allow_html=True)
+
+            if falla_motor:
+                st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+                rearme_pend = bool(usando_datos_vivos and config_reles and config_reles.get("reset_falla_motor_solicitado"))
+                if rearme_pend:
+                    st.info("⏳ Rearme de motor solicitado. Esperando confirmación del ESP32-S3...")
+                elif st.button(
+                    "🔄 Rearmar Protección de Motor (K3)",
+                    type="primary",
+                    disabled=equipo_offline,
+                    use_container_width=True,
+                ):
+                    if usando_datos_vivos and cliente_sb is not None:
+                        enviar_comando_supabase(
+                            cliente_sb, st.session_state["device_id"], {"reset_falla_motor_solicitado": True}
+                        )
+                    else:
+                        st.session_state["motor_falla_latched"] = False
+                        st.session_state["sim_i_motor"] = 12.0
+                    st.success("Solicitud de rearme enviada.")
+                    st.rerun()
+
+        with st.container(border=True):
+            st.markdown("#### Resumen de Calidad de Red y Gabinete")
+            badge_neutro = '<span class="badge-err">Asimetría Alta</span>' if falla_neutro else '<span class="badge-ok">Estable</span>'
+            badge_desb = '<span class="badge-warn">Desbalanceado</span>' if falla_desb else '<span class="badge-ok">Balance OK</span>'
+            badge_motor = '<span class="badge-err">Rotor Trabado</span>' if falla_motor else '<span class="badge-ok">Normal</span>'
+            if temp_gabinete_c is None:
+                txt_temp = "Sin sensor DS18B20"
+                badge_temp = '<span class="badge-warn">N/D</span>'
+            else:
+                txt_temp = f"{temp_gabinete_c:.1f} °C (límite {temp_alerta_c:.0f} °C)"
+                badge_temp = '<span class="badge-err">Sobrecalentamiento</span>' if falla_temp else '<span class="badge-ok">Normal</span>'
+
+            cls_g = "led-green-on" if led_verde_on else "led-off"
+            cls_a = "led-amber-on" if led_ambar_on else "led-off"
+            cls_r = "led-red-on" if led_rojo_on else "led-off"
+
+            st.markdown(
+                limpiar_html(
+                    f"""
+                    <div class="diag-row">
+                        <span><strong>Fases L1 / L2</strong> ({i_l1:.1f} A · {i_l2:.1f} A)</span>
+                        {badge_desb}
+                    </div>
+                    <div class="diag-row">
+                        <span><strong>Neutro</strong> (ΔV = {dif_v:.1f} V · I<sub>N</sub> ≈ {i_neutro:.1f} A)</span>
+                        {badge_neutro}
+                    </div>
+                    <div class="diag-row">
+                        <span><strong>Motor 1-3 HP (AC-3)</strong></span>
+                        {badge_motor}
+                    </div>
+                    <div class="diag-row">
+                        <span><strong>Temperatura Gabinete (J3)</strong> ({txt_temp})</span>
+                        {badge_temp}
+                    </div>
+                    <div class="led-bar">
+                        <div class="led-group">
+                            <span class="led-item"><span class="led-dot {cls_g}"></span>Verde</span>
+                            <span class="led-item"><span class="led-dot {cls_a}"></span>Ámbar</span>
+                            <span class="led-item"><span class="led-dot {cls_r}"></span>Rojo</span>
+                        </div>
+                        <span class="code-status-pill">{codigo_estado_actual}</span>
+                    </div>
+                    """
+                ),
+                unsafe_allow_html=True,
+            )
+
+
+# ==================== VISTA 1B: HISTORIAL Y HÁBITOS DE CONSUMO ====================
+def vista_historial_habitos() -> None:
+    renderizar_banner_estado()
+    st.subheader("📈 Historial y Hábitos de Consumo")
+
+    df_diario = None
+    lectura_medidor = None
+    origen_hist = "demo"
+
+    if usando_datos_vivos and cliente_sb is not None:
+        df_live, lect_live, origen_hist = leer_historial_diario_supabase(cliente_sb, st.session_state["device_id"])
+        if df_live is not None and not df_live.empty:
+            df_diario = df_live
+            lectura_medidor = lect_live
+
+    if df_diario is None:
+        df_diario = _construir_df_diario(HISTORIAL_DIARIO_DEMO)
+        lectura_medidor = 17159.0
+        origen_hist = "demo"
+
+    metricas = calcular_metricas_habitos(df_diario)
+    fecha_ini_txt = _formatear_fecha_es(df_diario["fecha"].iloc[0].to_pydatetime())
+    fecha_fin_txt = _formatear_fecha_es(df_diario["fecha"].iloc[-1].to_pydatetime())
+    ultima_fila = df_diario.iloc[-1]
+    ultimo_dia_txt = f"{ultima_fila['dia_nombre']} {ultima_fila['fecha'].day:02d}"
+
+    if origen_hist == "consumo_diario":
+        st.markdown(
+            f'<span class="source-pill-live">🟢 Historial 24/7 (tabla consumo_diario · UTC-4 RD) · {fecha_ini_txt} al {fecha_fin_txt}</span>',
+            unsafe_allow_html=True,
+        )
+        texto_ultima = f"Última Lectura del {ultimo_dia_txt} — {lectura_medidor:,.2f} kWh (ciclo EDE)"
+    elif origen_hist == "telemetria":
+        st.markdown(
+            f'<span class="source-pill-live">🟢 Agrupado desde telemetria (UTC-4 RD) · {fecha_ini_txt} al {fecha_fin_txt}</span>',
+            unsafe_allow_html=True,
+        )
+        texto_ultima = f"Última Lectura del {ultimo_dia_txt} — {lectura_medidor:,.2f} kWh (ciclo EDE)"
+    else:
+        st.markdown(
+            f'<span class="source-pill-demo">📊 Serie de ejemplo (31 días) · {fecha_ini_txt} al {fecha_fin_txt}</span>',
+            unsafe_allow_html=True,
+        )
+        texto_ultima = f"Última Lectura del {ultimo_dia_txt} — {lectura_medidor:,.0f} kWh (ejemplo)"
+
+    # ---- FILA SUPERIOR: HÁBITOS DE CONSUMO (IZQ) + RESUMEN Y DESGLOSE (DER) ----
+    col_hab, col_res = st.columns([1.0, 1.08], gap="large")
+
+    with col_hab:
+        with st.container(border=True):
+            st.markdown('<h4 class="card-title-center">Hábitos de Consumo</h4>', unsafe_allow_html=True)
+            st.markdown(
+                generar_svg_habitos_consumo(
+                    metricas["max_kwh"],
+                    metricas["prom_lv"],
+                    metricas["prom_sd"],
+                    metricas["prom_general"],
+                ),
+                unsafe_allow_html=True,
+            )
+            leyenda_html = (
+                f'<div class="habitos-legend">'
+                f'<div class="habitos-legend-row">'
+                f'<span class="habitos-legend-left"><span class="habitos-dot" style="background:#6CE0B3;"></span>Máximo consumo de energía diaria</span>'
+                f'<span class="habitos-val">{metricas["max_kwh"]:.0f} kWh <span style="color:#64748B; font-weight:500;">({metricas["max_label"]})</span></span>'
+                f'</div>'
+                f'<div class="habitos-legend-row">'
+                f'<span class="habitos-legend-left"><span class="habitos-dot" style="background:#FB8497;"></span>Promedio de consumo de lunes a viernes</span>'
+                f'<span class="habitos-val">{metricas["prom_lv"]:.0f} kWh</span>'
+                f'</div>'
+                f'<div class="habitos-legend-row">'
+                f'<span class="habitos-legend-left"><span class="habitos-dot" style="background:#6A70BC;"></span>Promedio de consumo sábados y domingos</span>'
+                f'<span class="habitos-val">{metricas["prom_sd"]:.0f} kWh</span>'
+                f'</div>'
+                f'<div class="habitos-legend-row">'
+                f'<span class="habitos-legend-left"><span class="habitos-dot" style="background:#2C4B93;"></span>Promedio de consumo diario general</span>'
+                f'<span class="habitos-val">{metricas["prom_general"]:.0f} kWh</span>'
+                f'</div>'
+                f'</div>'
+                f'<div class="habitos-footer">{texto_ultima}</div>'
+            )
+            st.markdown(limpiar_html(leyenda_html), unsafe_allow_html=True)
+
+    with col_res:
+        with st.container(border=True):
+            st.markdown('<h4 class="card-title-center">Resumen del Período</h4>', unsafe_allow_html=True)
+            costo_periodo_rd = calcular_factura_bts1_rd(metricas["total_kwh"], cfg_tarifa)
+            proy_30_dias = metricas["prom_general"] * 30.0
+            diff_lv_sd = metricas["prom_lv"] - metricas["prom_sd"]
+            pct_lv_sd = ((diff_lv_sd / metricas["prom_sd"]) * 100.0) if metricas["prom_sd"] > 0 else 0.0
+            eti_diff = f"+{diff_lv_sd:.1f} kWh" if diff_lv_sd >= 0 else f"{diff_lv_sd:.1f} kWh"
+            sub_diff = f"Lun–Vie {abs(pct_lv_sd):.0f}% {'mayor' if diff_lv_sd >= 0 else 'menor'}"
+
+            st.markdown(
+                limpiar_html(
+                    f"""
+                    <div class="habitos-kpi-2x2">
+                      <div class="grid-tile">
+                        <div class="grid-tile-label">Consumo Total ({metricas["n_dias"]} días)</div>
+                        <div class="grid-tile-val">{metricas["total_kwh"]:,.0f} kWh</div>
+                        <div class="grid-tile-sub">Est. {cfg_tarifa["distribuidora_activa"]}: RD$ {costo_periodo_rd:,.2f}</div>
+                      </div>
+                      <div class="grid-tile">
+                        <div class="grid-tile-label">Día Pico de Consumo</div>
+                        <div class="grid-tile-val">{metricas["max_kwh"]:.0f} kWh</div>
+                        <div class="grid-tile-sub">{metricas["max_fecha"]}</div>
+                      </div>
+                      <div class="grid-tile">
+                        <div class="grid-tile-label">Diferencia Semanal</div>
+                        <div class="grid-tile-val">{eti_diff}</div>
+                        <div class="grid-tile-sub">{sub_diff}</div>
+                      </div>
+                      <div class="grid-tile">
+                        <div class="grid-tile-label">Proyección a 30 días</div>
+                        <div class="grid-tile-val">{proy_30_dias:,.0f} kWh</div>
+                        <div class="grid-tile-sub">Límite BTS-1: {umbral_bts1:.0f} kWh</div>
+                      </div>
+                    </div>
+                    """
+                ),
+                unsafe_allow_html=True,
+            )
+
+            st.markdown('<h4 class="card-title-center">Desglose por Categoría</h4>', unsafe_allow_html=True)
+            total_k = max(0.01, metricas["total_kwh"])
+            filas_cat = []
+            for clave_cat in ("diario", "fin_de_semana", "ultima_factura", "prorrateado", "cambio_medidor"):
+                sub = df_diario[df_diario["tipo"] == clave_cat]
+                if not sub.empty:
+                    suma_c = float(sub["kwh"].sum())
+                    filas_cat.append({
+                        "Categoría": CATEGORIAS_HISTORIAL[clave_cat]["label"],
+                        "Días": int(len(sub)),
+                        "Total (kWh)": round(suma_c, 1),
+                        "% del Total": f"{(suma_c / total_k) * 100.0:.1f}%",
+                    })
+            st.dataframe(pd.DataFrame(filas_cat), use_container_width=True, hide_index=True)
+
+            if proy_30_dias > umbral_bts1:
+                st.warning(
+                    f"Al ritmo diario actual (**{metricas['prom_general']:.1f} kWh/día**), "
+                    f"30 días suman **{proy_30_dias:.0f} kWh**, superando tu límite de **{umbral_bts1:.0f} kWh**. "
+                    f"Mantener el promedio bajo **{umbral_bts1 / 30.0:.1f} kWh/día** ayuda a conservar el subsidio."
+                )
+            elif diff_lv_sd > 3.0:
+                st.info(
+                    f"Tu mayor consumo se concentra **de lunes a viernes** ({metricas['prom_lv']:.1f} vs. "
+                    f"{metricas['prom_sd']:.1f} kWh/día en fin de semana). Revisar cargas diurnas o aires entre semana "
+                    "ofrece el mayor margen de ahorro."
+                )
+            else:
+                st.success(
+                    f"Tu consumo diario (**{metricas['prom_general']:.1f} kWh/día**) se mantiene equilibrado y "
+                    f"proyecta cerrar dentro del límite de **{umbral_bts1:.0f} kWh**."
+                )
+
+    # ---- FILA INFERIOR: HISTÓRICO DE CONSUMO DIARIO DE ENERGÍA (kWh) ----
+    with st.container(border=True):
+        hf1, hf2 = st.columns([2.2, 1.0])
+        with hf1:
+            st.markdown(f"#### Histórico de Consumo Diario de Energía (kWh) del {fecha_ini_txt} al {fecha_fin_txt}")
+        with hf2:
+            filtro_dias = st.selectbox(
+                "Filtrar días",
+                ["Todos los días", "Solo Lunes a Viernes", "Solo Fines de Semana"],
+                index=0,
+                label_visibility="collapsed",
+                key="sel_filtro_hist_dias",
+            )
+
+        if filtro_dias == "Solo Lunes a Viernes":
+            df_plot = df_diario[~df_diario["es_fin_de_semana"]].copy()
+        elif filtro_dias == "Solo Fines de Semana":
+            df_plot = df_diario[df_diario["es_fin_de_semana"]].copy()
+        else:
+            df_plot = df_diario.copy()
+
+        y_max_val = float(df_plot["kwh"].max()) if not df_plot.empty else 30.0
+        dtick_y = 5.0 if y_max_val <= 50 else (10.0 if y_max_val <= 120 else 20.0)
+        y_top = math.ceil((y_max_val + dtick_y * 1.15) / dtick_y) * dtick_y
+
+        prom_ref = metricas["prom_general"] if metricas["prom_general"] > 0 else 1.0
+        hover_texts = [
+            (
+                f"<b>{r['dia_nombre']} {r['fecha'].day:02d} {MESES_ES[r['fecha'].month]} {r['fecha'].year}</b>"
+                f"<br>Consumo: <b>{r['kwh']:.1f} kWh</b>"
+                f"<br>Tipo: {r['tipo_label']}"
+                f"<br>vs. promedio diario: {((r['kwh'] - prom_ref) / prom_ref) * 100.0:+.1f}%"
+            )
+            for _, r in df_plot.iterrows()
+        ]
+
+        fig_hist = go.Figure(
+            data=[
+                go.Bar(
+                    x=df_plot["etiqueta"],
+                    y=df_plot["kwh"],
+                    marker=dict(
+                        color=df_plot["color"],
+                        line=dict(color=df_plot["border_color"], width=1.6),
+                    ),
+                    text=[f"{v:.0f}" if float(v).is_integer() else f"{v:.1f}" for v in df_plot["kwh"]],
+                    textposition="outside",
+                    textfont=dict(size=10, color="#1E293B"),
+                    hovertext=hover_texts,
+                    hoverinfo="text",
+                )
+            ]
+        )
+        fig_hist.update_layout(
+            height=360,
+            bargap=0.24,
+            margin=dict(l=18, r=14, t=22, b=62),
+            yaxis=dict(
+                range=[0, y_top],
+                dtick=dtick_y,
+                showgrid=True,
+                gridcolor="#E2E8F0",
+                griddash="dot",
+                zeroline=True,
+                zerolinecolor="#CBD5E1",
+                tickfont=dict(size=11, color="#64748B"),
+            ),
+            xaxis=dict(
+                type="category",
+                tickangle=-90,
+                tickfont=dict(size=10.5, color="#475569"),
+                showgrid=False,
+            ),
+            plot_bgcolor="rgba(0,0,0,0)",
+            paper_bgcolor="rgba(0,0,0,0)",
+        )
+        try:
+            fig_hist.update_layout(barcornerradius=6)
+        except (ValueError, TypeError):
+            pass
+        st.plotly_chart(fig_hist, use_container_width=True)
+
+        # Leyenda exacta de 5 categorías idéntica a la imagen de referencia
+        items_leyenda = [
+            f'<span class="hist-legend-item"><span class="hist-swatch" style="background:{meta["color"]};"></span>{meta["label"]}</span>'
+            for meta in CATEGORIAS_HISTORIAL.values()
+        ]
+        st.markdown(limpiar_html(f'<div class="hist-legend">{"".join(items_leyenda)}</div>'), unsafe_allow_html=True)
+
+        if metricas["total_horas_inversor"] > 0 or metricas["total_kwh_inversor"] > 0:
+            st.caption(
+                f"🔋 Respaldo en inversor durante el período: **{metricas['total_horas_inversor']:.1f} horas** "
+                f"(**{metricas['total_kwh_inversor']:.2f} kWh** servidos por baterías, excluidos del conteo BTS-1)."
+            )
+
+        with st.expander("📋 Ver tabla detallada día por día (incluye apagones / inversor)", expanded=False):
+            df_export = df_plot[
+                ["fecha_iso", "dia_nombre", "etiqueta", "kwh", "kwh_inversor", "horas_inversor", "tipo_label"]
+            ].rename(
+                columns={
+                    "fecha_iso": "Fecha",
+                    "dia_nombre": "Día",
+                    "etiqueta": "Etiqueta",
+                    "kwh": "EDE (kWh)",
+                    "kwh_inversor": "Inversor (kWh)",
+                    "horas_inversor": "Inversor (h)",
+                    "tipo_label": "Categoría",
+                }
+            )
+            st.dataframe(df_export, use_container_width=True, hide_index=True)
+            xlsx_bytes, err_xlsx = generar_excel_historial(
+                df_export, metricas, cfg_tarifa, st.session_state["device_id"],
+                fecha_ini_txt, fecha_fin_txt, filas_cat, filtro_dias,
+            )
+            pdf_bytes, err_pdf = generar_pdf_historial(
+                df_export, metricas, cfg_tarifa, st.session_state["device_id"],
+                fecha_ini_txt, fecha_fin_txt, filas_cat, filtro_dias,
+            )
+            dl_c1, dl_c2 = st.columns(2, gap="small")
+            with dl_c1:
+                if xlsx_bytes is not None:
+                    st.download_button(
+                        "📊 Descargar Historial (Excel .xlsx)",
+                        data=xlsx_bytes,
+                        file_name=f"historial_consumo_{st.session_state['device_id']}.xlsx",
+                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        use_container_width=True,
+                    )
+                else:
+                    st.warning(err_xlsx)
+            with dl_c2:
+                if pdf_bytes is not None:
+                    st.download_button(
+                        "📄 Descargar Reporte (PDF)",
+                        data=pdf_bytes,
+                        file_name=f"reporte_consumo_{st.session_state['device_id']}.pdf",
+                        mime="application/pdf",
+                        use_container_width=True,
+                    )
+                else:
+                    st.warning(err_pdf)
+
+
+# ==================== VISTA 2: RED ELÉCTRICA Y CALIDAD DE SUMINISTRO ====================
+def vista_calidad_red() -> None:
+    renderizar_banner_estado()
+    st.subheader("⚡ Red Eléctrica y Calidad de Suministro (120/240 V · 60 Hz)")
+
+    estado_v_l1 = "OK" if 95.0 <= v_l1 <= 135.0 else "Fuera de rango"
+    estado_v_l2 = "OK" if 95.0 <= v_l2 <= 135.0 else "Fuera de rango"
+    estado_neutro_txt = "Asimetría alta" if falla_neutro else "Estable"
+    estado_desb_txt = "Desbalanceado" if falla_desb else "Balance OK"
+    s_l1_kva = (v_l1 * i_l1) / 1000.0
+    s_l2_kva = (v_l2 * i_l2) / 1000.0
+    s_total_kva = s_l1_kva + s_l2_kva
+
+    # Tarjetas principales de parámetros de la red
+    st.markdown(
+        limpiar_html(
+            f"""
+            <div class="grid-kpi-4">
+              <div class="grid-tile">
+                <div class="grid-tile-label">Tensión L1 / L2</div>
+                <div class="grid-tile-val">{v_l1:.1f} / {v_l2:.1f} V</div>
+                <div class="grid-tile-sub">Rango seguro: 95 – 135 V</div>
+              </div>
+              <div class="grid-tile">
+                <div class="grid-tile-label">Asimetría (ΔV)</div>
+                <div class="grid-tile-val">{dif_v:.1f} V</div>
+                <div class="grid-tile-sub">Neutro: {estado_neutro_txt} (máx. 18 V)</div>
+              </div>
+              <div class="grid-tile">
+                <div class="grid-tile-label">Desbalance Fases</div>
+                <div class="grid-tile-val">{desb_pct:.1f}%</div>
+                <div class="grid-tile-sub">{estado_desb_txt} (límite 25%)</div>
+              </div>
+              <div class="grid-tile">
+                <div class="grid-tile-label">Neutro Estimado</div>
+                <div class="grid-tile-val">{i_neutro:.1f} A</div>
+                <div class="grid-tile-sub">Diferencia |I<sub>L1</sub> - I<sub>L2</sub>|</div>
+              </div>
+            </div>
+            <div class="grid-kpi-4">
+              <div class="grid-tile">
+                <div class="grid-tile-label">Potencia Activa</div>
+                <div class="grid-tile-val">{pot_kw:.2f} kW</div>
+                <div class="grid-tile-sub">Aparente est.: {s_total_kva:.2f} kVA</div>
+              </div>
+              <div class="grid-tile">
+                <div class="grid-tile-label">Factor de Potencia</div>
+                <div class="grid-tile-val">{fp_prom:.2f}</div>
+                <div class="grid-tile-sub">{"Óptimo" if fp_prom >= 0.90 else "Revisar cargas reactivas"}</div>
+              </div>
+              <div class="grid-tile">
+                <div class="grid-tile-label">Fuente Activa</div>
+                <div class="grid-tile-val">{fuente_actual}</div>
+                <div class="grid-tile-sub">Frecuencia nominal: 60 Hz</div>
+              </div>
+              <div class="grid-tile">
+                <div class="grid-tile-label">Temp. Gabinete (DS18B20)</div>
+                <div class="grid-tile-val">{f"{temp_gabinete_c:.1f} °C" if temp_gabinete_c is not None else "N/D"}</div>
+                <div class="grid-tile-sub">{"⚠️ Revisar ventilación" if falla_temp else f"Límite: {temp_alerta_c:.0f} °C · Inv: {kwh_inv:.1f} kWh"}</div>
+              </div>
+            </div>
+            """
+        ),
+        unsafe_allow_html=True,
+    )
+
+    col_a, col_b = st.columns([1.2, 1.0], gap="large")
+    with col_a:
+        with st.container(border=True):
+            st.markdown("#### Comparativa de Corriente (L1, L2 y Neutro Estimado)")
+            fig_bar = go.Figure(
+                data=[
+                    go.Bar(
+                        x=["Fase L1", "Fase L2", "Neutro (est.)"],
+                        y=[i_l1, i_l2, i_neutro],
+                        text=[f"{i_l1:.1f} A", f"{i_l2:.1f} A", f"{i_neutro:.1f} A"],
+                        textposition="outside",
+                        marker=dict(
+                            color=["#2563EB", "#0EA5E9", "#F59E0B"],
+                            line=dict(color=["#1E3A8A", "#0369A1", "#B45309"], width=1.8),
+                        ),
+                    )
+                ]
+            )
+            fig_bar.update_layout(
+                height=310,
+                margin=dict(l=15, r=15, t=20, b=15),
+                yaxis_title="Corriente (A)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                paper_bgcolor="rgba(0,0,0,0)",
+            )
+            try:
+                fig_bar.update_layout(barcornerradius=8)
+            except (ValueError, TypeError):
+                pass
+            st.plotly_chart(fig_bar, use_container_width=True)
+
+    with col_b:
+        with st.container(border=True):
+            st.markdown("#### Lecturas por Fase (Sistema Bifásico)")
+            st.dataframe(
+                pd.DataFrame(
+                    {
+                        "Parámetro": ["Voltaje (V)", "Corriente (A)", "Potencia Aparente (kVA)", "Estado Tensión"],
+                        "Fase L1": [f"{v_l1:.1f} V", f"{i_l1:.2f} A", f"{s_l1_kva:.2f} kVA", estado_v_l1],
+                        "Fase L2": [f"{v_l2:.1f} V", f"{i_l2:.2f} A", f"{s_l2_kva:.2f} kVA", estado_v_l2],
+                    }
+                ),
+                use_container_width=True,
+                hide_index=True,
+            )
+            st.markdown("#### Diagnóstico de la Red")
+            if falla_neutro:
+                st.error("Asimetría de voltaje superior a 18 V entre L1 y L2. Revisar acometida y neutro de la EDE de inmediato.")
+            elif falla_volt:
+                st.error(f"Tensión fuera de rango seguro (95–135 V): L1 = {v_l1:.1f} V, L2 = {v_l2:.1f} V. Corte general activo.")
+            elif falla_desb:
+                fase_alta = "L1" if i_l1 > i_l2 else "L2"
+                fase_baja = "L2" if i_l1 > i_l2 else "L1"
+                st.warning(
+                    f"La fase **{fase_alta}** tiene mayor carga ({max(i_l1, i_l2):.1f} A vs {min(i_l1, i_l2):.1f} A). "
+                    f"Mover circuitos de 120 V hacia **{fase_baja}** reducirá el calentamiento en el neutro."
+                )
+            else:
+                st.success("Balance de fases, neutro y estabilidad de tensión dentro de parámetros óptimos.")
+
+    if usando_datos_vivos:
+        with st.container(border=True):
+            rh1, rh2 = st.columns([2.0, 1.0])
+            with rh1:
+                st.markdown("#### Tendencias 24/7 en Tiempo Real (Hora RD · UTC-4)")
+            with rh2:
+                ventanas_map = {1: "Última 1 hora", 6: "Últimas 6 horas", 24: "Últimas 24 horas", 168: "Últimos 7 días"}
+                sel_v = st.selectbox(
+                    "Ventana",
+                    options=list(ventanas_map.keys()),
+                    format_func=lambda h: ventanas_map[h],
+                    index=list(ventanas_map.keys()).index(int(st.session_state.get("ventana_red_horas", 6))),
+                    key="sel_ventana_red",
+                    label_visibility="collapsed",
+                )
+                if int(sel_v) != int(st.session_state.get("ventana_red_horas", 6)):
+                    st.session_state["ventana_red_horas"] = int(sel_v)
+                    st.rerun()
+
+            if len(historico_db) > 1:
+                df_hist = pd.DataFrame(historico_db)
+                df_hist["dt_utc"] = pd.to_datetime(df_hist["timestamp"], utc=True, errors="coerce")
+                df_hist = df_hist.dropna(subset=["dt_utc"]).sort_values("dt_utc")
+                df_hist["dt_rd"] = df_hist["dt_utc"] - pd.Timedelta(hours=4)
+
+                t_v, t_i, t_p, t_t = st.tabs(["Voltaje (V)", "Corriente (A)", "Potencia (kW)", "Temperatura (°C)"])
+                with t_v:
+                    fig_v = go.Figure()
+                    fig_v.add_trace(go.Scatter(x=df_hist["dt_rd"], y=df_hist["v_l1"], name="Voltaje L1 (V)", line=dict(color="#2563EB", width=2.2)))
+                    fig_v.add_trace(go.Scatter(x=df_hist["dt_rd"], y=df_hist["v_l2"], name="Voltaje L2 (V)", line=dict(color="#06B6D4", width=2.2)))
+                    fig_v.add_hline(y=135.0, line_dash="dot", line_color="#DC2626", annotation_text="Máx 135 V")
+                    fig_v.add_hline(y=95.0, line_dash="dot", line_color="#DC2626", annotation_text="Mín 95 V")
+                    fig_v.update_layout(height=280, margin=dict(l=15, r=15, t=20, b=15), hovermode="x unified", plot_bgcolor="rgba(0,0,0,0)")
+                    st.plotly_chart(fig_v, use_container_width=True)
+                with t_i:
+                    fig_i = go.Figure()
+                    fig_i.add_trace(go.Scatter(x=df_hist["dt_rd"], y=df_hist["i_l1"], name="Corriente L1 (A)", line=dict(color="#2563EB", width=2.2)))
+                    fig_i.add_trace(go.Scatter(x=df_hist["dt_rd"], y=df_hist["i_l2"], name="Corriente L2 (A)", line=dict(color="#0EA5E9", width=2.2)))
+                    if "i_neutro_est" in df_hist.columns:
+                        fig_i.add_trace(go.Scatter(x=df_hist["dt_rd"], y=df_hist["i_neutro_est"], name="Neutro est. (A)", line=dict(color="#F59E0B", width=1.8, dash="dash")))
+                    fig_i.update_layout(height=280, margin=dict(l=15, r=15, t=20, b=15), hovermode="x unified", plot_bgcolor="rgba(0,0,0,0)")
+                    st.plotly_chart(fig_i, use_container_width=True)
+                with t_p:
+                    fig_p = go.Figure()
+                    fig_p.add_trace(go.Scatter(x=df_hist["dt_rd"], y=df_hist["potencia_kw"], name="Potencia Activa (kW)", fill="tozeroy", line=dict(color="#16A34A", width=2.2)))
+                    fig_p.update_layout(height=280, margin=dict(l=15, r=15, t=20, b=15), hovermode="x unified", plot_bgcolor="rgba(0,0,0,0)")
+                    st.plotly_chart(fig_p, use_container_width=True)
+                with t_t:
+                    if "temp_gabinete_c" in df_hist.columns and df_hist["temp_gabinete_c"].notna().any():
+                        fig_t = go.Figure()
+                        fig_t.add_trace(go.Scatter(x=df_hist["dt_rd"], y=df_hist["temp_gabinete_c"], name="Gabinete (°C)", line=dict(color="#EA580C", width=2.2)))
+                        fig_t.add_hline(y=temp_alerta_c, line_dash="dot", line_color="#DC2626", annotation_text=f"Alerta {temp_alerta_c:.0f} °C")
+                        fig_t.update_layout(height=280, margin=dict(l=15, r=15, t=20, b=15), hovermode="x unified", plot_bgcolor="rgba(0,0,0,0)")
+                        st.plotly_chart(fig_t, use_container_width=True)
+                    else:
+                        st.info("Aún no hay lecturas del sensor de temperatura DS18B20 (J3) en esta ventana.")
+            else:
+                st.info("Se requieren al menos 2 muestras en la ventana seleccionada para graficar tendencias.")
+
+    if eventos_db:
+        with st.container(border=True):
+            st.markdown("#### Historial Reciente de Eventos")
+            st.dataframe(pd.DataFrame(eventos_db), use_container_width=True, hide_index=True)
+
+
+# ==================== VISTA 2B: TABLA DE REFERENCIA DE TARIFAS BTS-1 ====================
+def generar_html_tabla_tarifas(cfg_tarifa: dict, kwh_actual: float) -> str:
+    """Construye la tabla HTML de referencia BTS-1 ajustada a los tramos configurados."""
+    etiq = obtener_etiquetas_tramos(cfg_tarifa)
+    lim1 = float(cfg_tarifa["limite_t1"])
+    lim2 = float(cfg_tarifa["limite_t2"])
+    umbral = float(cfg_tarifa["umbral_bts1"])
+    dist_act = cfg_tarifa["distribuidora_activa"]
+    es_personalizada = (dist_act == "Personalizada")
+
+    if kwh_actual <= 0:
+        idx_tramo_activo = -1
+    elif kwh_actual <= lim1:
+        idx_tramo_activo = 0
+    elif kwh_actual <= lim2:
+        idx_tramo_activo = 1
+    elif kwh_actual <= umbral:
+        idx_tramo_activo = 2
+    else:
+        idx_tramo_activo = 3
+
+    def _th(nombre: str, activo: bool) -> str:
+        badge = '<span class="badge-active-dist">Activa</span>' if activo else ""
+        cls = ' class="active-col-hdr"' if activo else ""
+        return f"<th{cls}>{nombre}{badge}</th>"
+
+    headers = [
+        "<th>Tramo de consumo</th>",
+        _th("Edesur", dist_act == "Edesur"),
+        _th("Edeeste", dist_act == "Edeeste"),
+        _th("Edenorte", dist_act == "Edenorte"),
+    ]
+    if es_personalizada:
+        headers.append(_th("Personalizada", True))
+
+    filas_meta = [
+        ("t1", etiq["t1"], "", "tarifa_t1"),
+        ("t2", etiq["t2"], "", "tarifa_t2"),
+        ("t3", etiq["t3"], "", "tarifa_t3"),
+        ("t4", etiq["t4"], ' <span class="tramo-note">(tarifa plana)</span>', "tarifa_alta_rd"),
+    ]
+
+    rows_html = []
+    for idx, (_, label, sufijo, campo) in enumerate(filas_meta):
+        tr_cls = ' class="active-tier-row"' if idx == idx_tramo_activo else ""
+        badge_now = '<span class="badge-tier-now">Tu consumo actual</span>' if idx == idx_tramo_activo else ""
+        celdas = [f'<td class="tramo-col">{label}{sufijo}{badge_now}</td>']
+        for dist_nombre in ("Edesur", "Edeeste", "Edenorte"):
+            td_cls = ' class="active-col-cell"' if dist_act == dist_nombre else ""
+            val = TARIFAS_DISTRIBUIDORAS[dist_nombre][campo]
+            celdas.append(f"<td{td_cls}>RD$ {val:.2f}</td>")
+        if es_personalizada:
+            val_p = float(cfg_tarifa[campo])
+            celdas.append(f'<td class="active-col-cell">RD$ {val_p:.2f}</td>')
+        rows_html.append(f'<tr{tr_cls}>{"".join(celdas)}</tr>')
+
+    lim_cf = float(cfg_tarifa["limite_cf_bajo"])
+    cf_bajo = float(cfg_tarifa["cargo_fijo_bajo"])
+    cf_alto = float(cfg_tarifa["cargo_fijo_alto"])
+    nota_html = (
+        f'<div class="tariff-note-box">'
+        f'<strong>Nota:</strong> A estos montos se les suma un cargo fijo mensual '
+        f'(aproximadamente <strong>RD$ {cf_bajo:,.2f}</strong> para consumos de hasta '
+        f'<strong>{lim_cf:.0f} kWh</strong> y alrededor de <strong>RD$ {cf_alto:,.2f}</strong> '
+        f'para consumos superiores a <strong>{lim_cf:.0f} kWh</strong> — desde <strong>{lim_cf + 1:.0f} kWh</strong>).'
+        f'</div>'
+    )
+
+    tabla = (
+        f'<div class="tariff-table-wrap">'
+        f'<table class="tariff-table">'
+        f'<thead><tr>{"".join(headers)}</tr></thead>'
+        f'<tbody>{"".join(rows_html)}</tbody>'
+        f'</table>'
+        f'</div>'
+        f'{nota_html}'
+    )
+    return limpiar_html(tabla)
+
+
+def vista_tabla_tarifas() -> None:
+    renderizar_banner_estado()
+    st.subheader("📋 Tabla de Referencia de Tarifas BTS-1")
+
+    lim1 = float(cfg_tarifa["limite_t1"])
+    lim2 = float(cfg_tarifa["limite_t2"])
+    umbral = float(cfg_tarifa["umbral_bts1"])
+    dist_act = cfg_tarifa["distribuidora_activa"]
+    es_estandar = (
+        abs(lim1 - 200.0) < 0.01
+        and abs(lim2 - 300.0) < 0.01
+        and abs(umbral - 700.0) < 0.01
+    )
+
+    with st.container(border=True):
+        st.markdown("#### Tarifas BTS-1 por tramos y distribuidora (RD$/kWh)")
+        if es_estandar:
+            st.markdown(
+                f'<span class="tariff-meta-pill">Estructura estándar activa · Distribuidora: {dist_act}</span>',
+                unsafe_allow_html=True,
+            )
+        else:
+            st.markdown(
+                f'<span class="tariff-meta-pill">'
+                f'Tramos ajustados a tu configuración: 0–{lim1:.0f} / {lim1+1:.0f}–{lim2:.0f} / '
+                f'{lim2+1:.0f}–{umbral:.0f} / {umbral+1:.0f}+ kWh · Activa: {dist_act}'
+                f'</span>',
+                unsafe_allow_html=True,
+            )
+
+        st.markdown(generar_html_tabla_tarifas(cfg_tarifa, kwh_ede), unsafe_allow_html=True)
+
+        st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
+        bc1, bc2, bc3, bc4 = st.columns(4)
+        for col_b, dist_btn in [(bc1, "Edesur"), (bc2, "Edeeste"), (bc3, "Edenorte")]:
+            es_act = (dist_act == dist_btn)
+            lbl = f"✓ {dist_btn} (Activa)" if es_act else f"Aplicar {dist_btn}"
+            if col_b.button(
+                lbl,
+                key=f"btn_apply_dist_{dist_btn.lower()}",
+                type="primary" if es_act else "secondary",
+                use_container_width=True,
+            ):
+                vals = TARIFAS_DISTRIBUIDORAS[dist_btn]
+                st.session_state.update({
+                    "distribuidora_activa": dist_btn,
+                    "tarifa_t1": vals["tarifa_t1"],
+                    "tarifa_t2": vals["tarifa_t2"],
+                    "tarifa_t3": vals["tarifa_t3"],
+                    "tarifa_alta_rd": vals["tarifa_alta_rd"],
+                })
+                st.rerun()
+        if bc4.button("⚙️ Editar Tramos", key="btn_ir_cfg_tarifa", use_container_width=True):
+            st.session_state["vista_actual"] = "configuracion"
+            st.rerun()
+
+    with st.container(border=True):
+        st.markdown("#### Comparativa de Factura Estimada por Distribuidora")
+        st.caption(
+            f"Calculada usando los límites configurados (último tramo: {umbral:.0f} kWh) y el cargo fijo mensual "
+            f"(RD$ {cfg_tarifa['cargo_fijo_bajo']:,.2f} hasta {cfg_tarifa['limite_cf_bajo']:.0f} kWh; "
+            f"RD$ {cfg_tarifa['cargo_fijo_alto']:,.2f} desde {cfg_tarifa['limite_cf_bajo'] + 1:.0f} kWh). "
+            "Los montos mostrados son estimaciones referenciales previas a ajustes o impuestos de la distribuidora."
+        )
+
+        puntos_cmp = [
+            (f"Consumo actual ({kwh_ede:.1f} kWh)", kwh_ede),
+            (f"Proyección mensual ({proy_kwh:.0f} kWh)", proy_kwh),
+            (f"En el límite ({umbral:.0f} kWh)", umbral),
+            (f"Salto tarifario ({umbral + 1:.0f} kWh)", umbral + 1.0),
+        ]
+        filas_cmp = []
+        for eti_p, val_k in puntos_cmp:
+            fila = {"Escenario": eti_p}
+            for dist_n in ("Edesur", "Edeeste", "Edenorte"):
+                cfg_d = construir_cfg_distribuidora(dist_n, cfg_tarifa)
+                fila[dist_n] = f"RD$ {calcular_factura_bts1_rd(val_k, cfg_d):,.2f}"
+            if dist_act == "Personalizada":
+                fila["Personalizada"] = f"RD$ {calcular_factura_bts1_rd(val_k, cfg_tarifa):,.2f}"
+            filas_cmp.append(fila)
+        st.dataframe(pd.DataFrame(filas_cmp), use_container_width=True, hide_index=True)
+
+    with st.container(border=True):
+        st.markdown("#### Curva Tarifaria y Salto en el Umbral (RD$ vs. kWh)")
+        max_x = int(max(50.0, math.ceil((umbral * 1.25) / 50.0) * 50.0))
+        puntos_x = sorted(set(list(range(0, max_x + 1, 25)) + [int(umbral), int(umbral) + 1]))
+
+        fig_curva = go.Figure()
+        colores_dist = {"Edesur": "#2563EB", "Edeeste": "#0EA5E9", "Edenorte": "#F59E0B"}
+        for dist_n, col_hex in colores_dist.items():
+            cfg_d = construir_cfg_distribuidora(dist_n, cfg_tarifa)
+            ys = [calcular_factura_bts1_rd(float(x), cfg_d) for x in puntos_x]
+            fig_curva.add_trace(
+                go.Scatter(
+                    x=puntos_x,
+                    y=ys,
+                    mode="lines",
+                    name=dist_n,
+                    line=dict(color=col_hex, width=3.0 if dist_act == dist_n else 2.0),
+                )
+            )
+        if dist_act == "Personalizada":
+            ys_p = [calcular_factura_bts1_rd(float(x), cfg_tarifa) for x in puntos_x]
+            fig_curva.add_trace(
+                go.Scatter(
+                    x=puntos_x,
+                    y=ys_p,
+                    mode="lines",
+                    name="Personalizada",
+                    line=dict(color="#16A34A", width=3.0, dash="dot"),
+                )
+            )
+        fig_curva.add_vline(
+            x=umbral,
+            line_dash="dash",
+            line_color="#DC2626",
+            annotation_text=f"Límite {umbral:.0f} kWh",
+            annotation_position="top left",
+        )
+        if 0 < kwh_ede <= max_x:
+            fig_curva.add_trace(
+                go.Scatter(
+                    x=[kwh_ede],
+                    y=[costo_actual_rd],
+                    mode="markers",
+                    name=f"Actual ({kwh_ede:.1f} kWh)",
+                    marker=dict(color="#DC2626", size=11, line=dict(color="#FFFFFF", width=2)),
+                )
+            )
+        fig_curva.update_layout(
+            height=320,
+            margin=dict(l=15, r=15, t=25, b=15),
+            xaxis_title="Consumo mensual (kWh)",
+            yaxis_title="Factura estimada (RD$)",
+            hovermode="x unified",
+            plot_bgcolor="rgba(0,0,0,0)",
+            paper_bgcolor="rgba(0,0,0,0)",
+        )
+        st.plotly_chart(fig_curva, use_container_width=True)
+
+
+# ==================== VISTA 3: SIMULADOR INTERACTIVO ====================
+def _calcular_rango_slider_kwh(umbral: float) -> tuple[float, float]:
+    """Calcula el límite máximo y paso del slider de kWh según el límite del último tramo configurado."""
+    max_kwh = float(max(50.0, math.ceil((umbral * 1.25) / 50.0) * 50.0))
+    step_kwh = 1.0 if max_kwh <= 100.0 else 5.0
+    return max_kwh, step_kwh
+
+
+def vista_simulador() -> None:
+    st.subheader("🧪 Simulador de Escenarios Eléctricos RD")
+    st.caption("Prueba cómo responde el Guardián ante el riesgo de salto tarifario, apagones (inversor), neutro flotante o rotor bloqueado.")
+
+    umbral_sim = float(cfg_tarifa["umbral_bts1"])
+    max_kwh_slider, step_kwh = _calcular_rango_slider_kwh(umbral_sim)
+
+    def _ajustar_kwh(proporcion: float) -> float:
+        bruto = round((umbral_sim * proporcion) / step_kwh) * step_kwh
+        return float(max(0.0, min(max_kwh_slider, bruto)))
+
+    p1, p2, p3, p4 = st.columns(4)
+    if p1.button("✅ Operación Normal", use_container_width=True):
+        st.session_state.update({
+            "origen_datos": "Simulador interactivo (sin hardware)",
+            "sim_fuente": "EDE", "sim_kwh": _ajustar_kwh(0.635), "sim_dia": 21,
+            "sim_v_l1": 119.6, "sim_v_l2": 120.4, "sim_i_l1": 16.5, "sim_i_l2": 14.8,
+            "sim_i_motor": 12.0, "motor_falla_latched": False, "modo_automatico": True,
+        })
+        st.rerun()
+    if p2.button("⚠️ Riesgo Tarifario", use_container_width=True):
+        st.session_state.update({
+            "origen_datos": "Simulador interactivo (sin hardware)",
+            "sim_fuente": "EDE", "sim_kwh": _ajustar_kwh(0.90), "sim_dia": 24,
+            "sim_v_l1": 118.5, "sim_v_l2": 121.0, "sim_i_l1": 22.0, "sim_i_l2": 11.5,
+            "sim_i_motor": 12.0, "motor_falla_latched": False, "modo_automatico": True,
+        })
+        st.rerun()
+    if p3.button("🔋 Apagón (Inversor)", use_container_width=True):
+        st.session_state.update({
+            "origen_datos": "Simulador interactivo (sin hardware)",
+            "sim_fuente": "INVERSOR", "sim_kwh": _ajustar_kwh(0.68), "sim_dia": 20,
+            "sim_v_l1": 120.0, "sim_v_l2": 120.0, "sim_i_l1": 9.0, "sim_i_l2": 8.0,
+            "sim_i_motor": 0.0, "motor_falla_latched": False, "modo_automatico": True,
+        })
+        st.rerun()
+    if p4.button("🚨 Neutro Flotante", use_container_width=True):
+        st.session_state.update({
+            "origen_datos": "Simulador interactivo (sin hardware)",
+            "sim_fuente": "EDE", "sim_kwh": _ajustar_kwh(0.72), "sim_dia": 19,
+            "sim_v_l1": 98.0, "sim_v_l2": 146.0, "sim_i_l1": 24.0, "sim_i_l2": 10.0,
+            "sim_i_motor": 12.0, "motor_falla_latched": False, "modo_automatico": True,
+        })
+        st.rerun()
+
+    st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+
+    # Asegurar que sim_kwh esté siempre dentro del rango dinámico asociado al último tramo configurable
+    kwh_actual_slider = float(max(0.0, min(max_kwh_slider, float(st.session_state["sim_kwh"]))))
+    st.session_state["sim_kwh"] = kwh_actual_slider
+
+    with st.container(border=True):
+        col1, col2 = st.columns(2, gap="large")
+        with col1:
+            st.markdown("#### Consumo y Fuente")
+            st.session_state["sim_fuente"] = st.selectbox(
+                "Fuente de alimentación", ["EDE", "INVERSOR"],
+                index=0 if st.session_state["sim_fuente"] == "EDE" else 1,
+            )
+            st.session_state["sim_kwh"] = st.slider(
+                f"kWh acumulados en ciclo EDE (límite último tramo: {umbral_sim:.0f} kWh)",
+                0.0,
+                max_kwh_slider,
+                kwh_actual_slider,
+                step=step_kwh,
+            )
+            st.session_state["sim_dia"] = st.slider(
+                "Día del ciclo de facturación (1-30)", 1, 30, int(st.session_state["sim_dia"])
+            )
+            proy_sim_prev = (float(st.session_state["sim_kwh"]) / max(1, int(st.session_state["sim_dia"]))) * 30.0
+            if proy_sim_prev > umbral_sim:
+                st.caption(
+                    f"⚠️ Proyección mensual: **{proy_sim_prev:.0f} kWh** "
+                    f"(+{proy_sim_prev - umbral_sim:.0f} kWh sobre el límite de {umbral_sim:.0f} kWh)."
+                )
+            else:
+                st.caption(
+                    f"✅ Proyección mensual: **{proy_sim_prev:.0f} kWh** "
+                    f"(dentro del límite de {umbral_sim:.0f} kWh)."
+                )
+            st.session_state["sim_i_motor"] = st.slider(
+                "Corriente pico motor 1-3 HP (A) (>32 A dispara rotor bloqueado)",
+                0.0, 50.0, float(st.session_state["sim_i_motor"]), step=0.5,
+            )
+
+        with col2:
+            st.markdown("#### Red Bifásica (L1 / L2)")
+            st.session_state["sim_v_l1"] = st.slider(
+                "Voltaje Fase L1 (V)", 80.0, 155.0, float(st.session_state["sim_v_l1"]), step=0.5
+            )
+            st.session_state["sim_v_l2"] = st.slider(
+                "Voltaje Fase L2 (V)", 80.0, 155.0, float(st.session_state["sim_v_l2"]), step=0.5
+            )
+            st.session_state["sim_i_l1"] = st.slider(
+                "Corriente Fase L1 (A)", 0.0, 45.0, float(st.session_state["sim_i_l1"]), step=0.5
+            )
+            st.session_state["sim_i_l2"] = st.slider(
+                "Corriente Fase L2 (A)", 0.0, 45.0, float(st.session_state["sim_i_l2"]), step=0.5
+            )
+            st.session_state["sim_temp_c"] = st.slider(
+                f"Temperatura Gabinete DS18B20 (°C) (alerta ≥ {temp_alerta_c:.0f} °C)",
+                18.0, 75.0, float(st.session_state.get("sim_temp_c", 34.5)), step=0.5,
+            )
+
+        if st.button("📊 Aplicar y Ver en Panel Principal", type="primary", use_container_width=True):
+            st.session_state["origen_datos"] = "Simulador interactivo (sin hardware)"
+            st.session_state["vista_actual"] = "panel"
+            st.rerun()
+
+
+# ==================== VISTA 4: CONFIGURACIÓN ====================
+def vista_configuracion() -> None:
+    st.subheader("⚙️ Configuración del Sistema y Conexión")
+
+    with st.container(border=True):
+        st.markdown("#### 1. Origen de Datos y Conexión a Supabase")
+        origen = st.radio(
+            "Modo de operación de la app",
+            ["Simulador interactivo (sin hardware)", "Lectura en vivo desde Supabase"],
+            index=0 if st.session_state["origen_datos"] == "Simulador interactivo (sin hardware)" else 1,
+            horizontal=True,
+        )
+        dev_id = st.text_input("ID del Dispositivo (ESP32-S3)", value=st.session_state["device_id"])
+        sb_url = st.text_input(
+            "Supabase Project URL",
+            value=st.session_state["supabase_url"],
+            placeholder="https://xxxx.supabase.co",
+        )
+        sb_key = st.text_input(
+            "Supabase Anon Key",
+            value=st.session_state["supabase_key"],
+            type="password",
+        )
+        o1, o2, o3 = st.columns(3)
+        dia_corte_cfg = o1.number_input(
+            "Día de corte del ciclo (1–28)", min_value=1, max_value=28,
+            value=int(st.session_state.get("dia_corte_ciclo", 1)), step=1,
+        )
+        temp_alerta_cfg = o2.number_input(
+            "Alerta temperatura gabinete (°C)", min_value=35.0, max_value=80.0,
+            value=float(st.session_state.get("temp_alerta_c", 55.0)), step=1.0, format="%.1f",
+        )
+        timeout_cfg = o3.number_input(
+            "Tiempo sin reporte -> Offline (s)", min_value=30, max_value=600,
+            value=int(st.session_state.get("timeout_offline_s", 90)), step=15,
+        )
+
+    with st.container(border=True):
+        st.markdown("#### 2. Personalización de Contactores")
+        c1, c2 = st.columns(2)
+        n_k1 = c1.text_input("Nombre Relé K1 (Prioridad Baja)", value=st.session_state["nombre_k1"])
+        n_k2 = c2.text_input("Nombre Relé K2 (Ciclable)", value=st.session_state["nombre_k2"])
+        n_k3 = c1.text_input("Nombre Relé K3 (Motor 1-3 HP AC-3)", value=st.session_state["nombre_k3"])
+        n_k4 = c2.text_input("Nombre Relé K4 (General 63A)", value=st.session_state["nombre_k4"])
+
+    with st.container(border=True):
+        st.markdown("#### 3. Estructura Tarifaria BTS1 (Editable por Tramos)")
+        st.caption(
+            "Carga una distribuidora de referencia (Edesur, Edeeste o Edenorte) o edita libremente "
+            "los límites de kWh, los precios por tramo y el cargo fijo mensual. La Tabla de Referencia "
+            "de Tarifas y todos los cálculos se ajustan automáticamente a estos valores."
+        )
+
+        st.markdown("**Plantilla rápida por distribuidora (RD$/kWh):**")
+        dp1, dp2, dp3 = st.columns(3)
+        for col_d, nombre_d in [(dp1, "Edesur"), (dp2, "Edeeste"), (dp3, "Edenorte")]:
+            es_activa_d = (st.session_state["distribuidora_activa"] == nombre_d)
+            if col_d.button(
+                f"✓ {nombre_d}" if es_activa_d else f"Cargar {nombre_d}",
+                key=f"btn_cfg_load_{nombre_d.lower()}",
+                type="primary" if es_activa_d else "secondary",
+                use_container_width=True,
+            ):
+                vals = TARIFAS_DISTRIBUIDORAS[nombre_d]
+                st.session_state.update({
+                    "distribuidora_activa": nombre_d,
+                    "tarifa_t1": vals["tarifa_t1"],
+                    "tarifa_t2": vals["tarifa_t2"],
+                    "tarifa_t3": vals["tarifa_t3"],
+                    "tarifa_alta_rd": vals["tarifa_alta_rd"],
+                })
+                st.rerun()
+
+        st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+        st.markdown("**Tramos escalonados (hasta el umbral BTS-1):**")
+        r1c1, r1c2 = st.columns(2)
+        lim_t1_cfg = r1c1.number_input(
+            "Límite Tramo 1 (kWh)", min_value=1.0, max_value=1000.0,
+            value=float(st.session_state["limite_t1"]), step=10.0,
+        )
+        tar_t1_cfg = r1c2.number_input(
+            f"Precio Tramo 1: 0 a {lim_t1_cfg:.0f} kWh (RD$/kWh)",
+            min_value=0.0, max_value=50.0,
+            value=float(st.session_state["tarifa_t1"]), step=0.01, format="%.2f",
+        )
+
+        r2c1, r2c2 = st.columns(2)
+        lim_t2_cfg = r2c1.number_input(
+            "Límite Tramo 2 (kWh)", min_value=2.0, max_value=1500.0,
+            value=float(st.session_state["limite_t2"]), step=10.0,
+        )
+        tar_t2_cfg = r2c2.number_input(
+            f"Precio Tramo 2: {lim_t1_cfg+1:.0f} a {lim_t2_cfg:.0f} kWh (RD$/kWh)",
+            min_value=0.0, max_value=50.0,
+            value=float(st.session_state["tarifa_t2"]), step=0.01, format="%.2f",
+        )
+
+        r3c1, r3c2 = st.columns(2)
+        umbral_cfg = r3c1.number_input(
+            "Límite Tramo 3 / Umbral BTS1 (kWh)", min_value=10.0, max_value=2000.0,
+            value=float(st.session_state["umbral_bts1"]), step=10.0,
+        )
+        tar_t3_cfg = r3c2.number_input(
+            f"Precio Tramo 3: {lim_t2_cfg+1:.0f} a {umbral_cfg:.0f} kWh (RD$/kWh)",
+            min_value=0.0, max_value=50.0,
+            value=float(st.session_state["tarifa_t3"]), step=0.01, format="%.2f",
+        )
+
+        st.divider()
+        st.markdown(f"**Al superar el umbral ({umbral_cfg+1:.0f} kWh o más — tarifa plana):**")
+        tar_alta_cfg = st.number_input(
+            f"Tarifa plana {umbral_cfg+1:.0f} kWh o más (RD$/kWh)",
+            min_value=0.0, max_value=60.0,
+            value=float(st.session_state["tarifa_alta_rd"]), step=0.01, format="%.2f",
+        )
+
+        st.divider()
+        st.markdown("**Cargo fijo mensual (se suma a todos los consumos > 0 kWh):**")
+        cf1, cf2, cf3 = st.columns(3)
+        lim_cf_cfg = cf1.number_input(
+            "Límite cargo fijo bajo (kWh)",
+            min_value=1.0, max_value=1000.0,
+            value=float(st.session_state["limite_cf_bajo"]), step=10.0,
+        )
+        cf_bajo_cfg = cf2.number_input(
+            f"Cargo fijo hasta {lim_cf_cfg:.0f} kWh (RD$)",
+            min_value=0.0, max_value=2000.0,
+            value=float(st.session_state["cargo_fijo_bajo"]), step=1.0, format="%.2f",
+        )
+        cf_alto_cfg = cf3.number_input(
+            f"Cargo fijo desde {lim_cf_cfg+1:.0f} kWh (RD$)",
+            min_value=0.0, max_value=5000.0,
+            value=float(st.session_state["cargo_fijo_alto"]), step=1.0, format="%.2f",
+        )
+
+        limites_validos = (0 < lim_t1_cfg < lim_t2_cfg < umbral_cfg)
+        if not limites_validos:
+            st.error(
+                "Los límites deben estar en orden creciente: "
+                "`Límite Tramo 1 < Límite Tramo 2 < Umbral BTS1`."
+            )
+        else:
+            dist_detectada = detectar_distribuidora(tar_t1_cfg, tar_t2_cfg, tar_t3_cfg, tar_alta_cfg)
+            preview_cfg = {
+                "distribuidora_activa": dist_detectada,
+                "limite_t1": lim_t1_cfg,
+                "tarifa_t1": tar_t1_cfg,
+                "limite_t2": lim_t2_cfg,
+                "tarifa_t2": tar_t2_cfg,
+                "umbral_bts1": umbral_cfg,
+                "tarifa_t3": tar_t3_cfg,
+                "tarifa_alta_rd": tar_alta_cfg,
+                "limite_cf_bajo": lim_cf_cfg,
+                "cargo_fijo_bajo": cf_bajo_cfg,
+                "cargo_fijo_alto": cf_alto_cfg,
+            }
+            puntos_prueba = [lim_cf_cfg, lim_t1_cfg, lim_t2_cfg, umbral_cfg, umbral_cfg + 1.0]
+            vistos = set()
+            filas_prev = []
+            for p_kwh in puntos_prueba:
+                if p_kwh in vistos:
+                    continue
+                vistos.add(p_kwh)
+                tot_p = calcular_factura_bts1_rd(p_kwh, preview_cfg)
+                prom_p = tot_p / p_kwh if p_kwh > 0 else 0.0
+                cf_p, _ = calcular_cargo_fijo_mensual(p_kwh, preview_cfg)
+                filas_prev.append({
+                    "Consumo (kWh)": f"{p_kwh:.0f} kWh",
+                    "Régimen": "Escalonado" if p_kwh <= umbral_cfg else "Tarifa plana",
+                    "Cargo fijo (RD$)": f"RD$ {cf_p:,.2f}",
+                    "Factura est. (RD$)": f"RD$ {tot_p:,.2f}",
+                    "Prom. efectivo": f"RD$ {prom_p:.2f}/kWh",
+                })
+            st.markdown(f"**Vista previa con estos valores** *(distribuidora detectada: `{dist_detectada}`)*:")
+            st.dataframe(pd.DataFrame(filas_prev), use_container_width=True, hide_index=True)
+
+    btn_g1, btn_g2 = st.columns([2.2, 1.0])
+    with btn_g1:
+        if st.button("💾 Guardar Configuración", type="primary", use_container_width=True, disabled=not limites_validos):
+            dist_guardar = detectar_distribuidora(tar_t1_cfg, tar_t2_cfg, tar_t3_cfg, tar_alta_cfg)
+            st.session_state.update({
+                "origen_datos": origen,
+                "device_id": dev_id.strip() or "ESP32_RD_001",
+                "supabase_url": sb_url.strip(),
+                "supabase_key": sb_key.strip(),
+                "nombre_k1": n_k1.strip() or "Relé K1",
+                "nombre_k2": n_k2.strip() or "Relé K2",
+                "nombre_k3": n_k3.strip() or "Relé K3",
+                "nombre_k4": n_k4.strip() or "Relé K4",
+                "distribuidora_activa": dist_guardar,
+                "limite_t1": float(lim_t1_cfg),
+                "tarifa_t1": float(tar_t1_cfg),
+                "limite_t2": float(lim_t2_cfg),
+                "tarifa_t2": float(tar_t2_cfg),
+                "umbral_bts1": float(umbral_cfg),
+                "tarifa_t3": float(tar_t3_cfg),
+                "tarifa_alta_rd": float(tar_alta_cfg),
+                "limite_cf_bajo": float(lim_cf_cfg),
+                "cargo_fijo_bajo": float(cf_bajo_cfg),
+                "cargo_fijo_alto": float(cf_alto_cfg),
+                "dia_corte_ciclo": int(dia_corte_cfg),
+                "temp_alerta_c": float(temp_alerta_cfg),
+                "timeout_offline_s": int(timeout_cfg),
+                "sim_kwh": min(float(st.session_state.get("sim_kwh", 445.0)), float(max(50.0, math.ceil((float(umbral_cfg) * 1.25) / 50.0) * 50.0))),
+                "sim_sobre_700_kwh": max(int(umbral_cfg) + 1, int(st.session_state.get("sim_sobre_700_kwh", 750))),
+            })
+            cliente_guardar = obtener_cliente_supabase(sb_url.strip(), sb_key.strip())
+            if origen == "Lectura en vivo desde Supabase" and cliente_guardar is not None:
+                payload_dev = {
+                    "nombre_cliente": st.session_state.get("usuario_actual", "Propietario"),
+                    "distribuidora_activa": dist_guardar,
+                    "limite_t1": float(lim_t1_cfg),
+                    "tarifa_t1": float(tar_t1_cfg),
+                    "limite_t2": float(lim_t2_cfg),
+                    "tarifa_t2": float(tar_t2_cfg),
+                    "umbral_kwh": float(umbral_cfg),
+                    "tarifa_t3": float(tar_t3_cfg),
+                    "tarifa_alta_rd": float(tar_alta_cfg),
+                    "limite_cf_bajo": float(lim_cf_cfg),
+                    "cargo_fijo_bajo": float(cf_bajo_cfg),
+                    "cargo_fijo_alto": float(cf_alto_cfg),
+                    "dia_corte_ciclo": int(dia_corte_cfg),
+                    "temp_alerta_c": float(temp_alerta_cfg),
+                    "nombre_k1": n_k1.strip() or "Relé K1",
+                    "nombre_k2": n_k2.strip() or "Relé K2",
+                    "nombre_k3": n_k3.strip() or "Relé K3",
+                    "nombre_k4": n_k4.strip() or "Relé K4",
+                }
+                ok_sync, err_sync = guardar_config_dispositivo_supabase(
+                    cliente_guardar, dev_id.strip() or "ESP32_RD_001", payload_dev
+                )
+                if ok_sync:
+                    st.session_state["nube_cargada_device"] = dev_id.strip() or "ESP32_RD_001"
+                    st.success(f"Configuración guardada y sincronizada en Supabase ({dist_guardar}).")
+                else:
+                    st.warning(f"Guardado en sesión local, pero no se pudo escribir en Supabase: {err_sync}")
+            else:
+                st.success(f"Configuración guardada en la sesión ({dist_guardar}).")
+            st.rerun()
+    with btn_g2:
+        if st.button("↩️ Restaurar Referencia", use_container_width=True):
+            for k_def, v_def in DEFAULT_TARIFA_BTS1.items():
+                st.session_state[k_def] = v_def
+            st.session_state["sim_sobre_700_kwh"] = 750
+            st.rerun()
+
+    if usando_datos_vivos and cliente_sb is not None:
+        with st.container(border=True):
+            st.markdown("#### 4. Acciones de Mantenimiento en la Nube")
+            b1, b2 = st.columns(2)
+            if b1.button("📅 Reiniciar Ciclo Mensual kWh", use_container_width=True):
+                if enviar_comando_supabase(cliente_sb, st.session_state["device_id"], {"reset_ciclo_solicitado": True}):
+                    st.success("Reinicio de ciclo enviado al dispositivo.")
+            if b2.button("🔄 Rearmar Falla de Motor (K3)", use_container_width=True):
+                if enviar_comando_supabase(cliente_sb, st.session_state["device_id"], {"reset_falla_motor_solicitado": True}):
+                    st.success("Solicitud de rearme enviada al dispositivo.")
+
+
+# ==================== ENRUTADOR DE VISTAS Y AUTO-REFRESCO 24/7 ====================
+vista = st.session_state["vista_actual"]
+if vista == "panel":
+    vista_panel_principal()
+elif vista == "historial":
+    vista_historial_habitos()
+elif vista == "calidad":
+    vista_calidad_red()
+elif vista == "tarifas":
+    vista_tabla_tarifas()
+elif vista == "simulador":
+    vista_simulador()
+elif vista == "configuracion":
+    vista_configuracion()
+else:
+    vista_panel_principal()
+
+# Auto-refresco no intrusivo en vistas de monitoreo en vivo (requiere Streamlit >= 1.37)
+auto_ref_s = int(st.session_state.get("auto_refresh_s", 0))
+if (
+    st.session_state["origen_datos"] == "Lectura en vivo desde Supabase"
+    and auto_ref_s > 0
+    and vista in ("panel", "historial", "calidad", "tarifas")
+    and hasattr(st, "fragment")
+):
+    @st.fragment(run_every=timedelta(seconds=auto_ref_s))
+    def _pulso_actualizacion_247() -> None:
+        clave_pulso = f"_pulso_count_{vista}_{auto_ref_s}"
+        n = int(st.session_state.get(clave_pulso, 0))
+        st.session_state[clave_pulso] = n + 1
+        if n > 0:
+            st.rerun()
+
+    _pulso_actualizacion_247()
