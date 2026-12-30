@@ -1032,6 +1032,33 @@ CUSTOM_CSS = """
             max-width: 165px;
         }
     }
+    /* Visibilidad clara del campo Usuario asignado (automático) aunque esté deshabilitado */
+    .st-key-inp_reg_usuario_auto_preview label,
+    .st-key-adm_new_usr_prev label {
+        color: #1E293B !important;
+        opacity: 1 !important;
+    }
+    .st-key-inp_reg_usuario_auto_preview div[data-baseweb="base-input"],
+    .st-key-adm_new_usr_prev div[data-baseweb="base-input"] {
+        background-color: #EFF6FF !important;
+        border-color: #93C5FD !important;
+        opacity: 1 !important;
+    }
+    .st-key-inp_reg_usuario_auto_preview input:disabled,
+    .st-key-adm_new_usr_prev input:disabled {
+        color: #1D4ED8 !important;
+        -webkit-text-fill-color: #1D4ED8 !important;
+        font-weight: 700 !important;
+        opacity: 1 !important;
+        cursor: default !important;
+    }
+    .st-key-inp_reg_usuario_auto_preview input:disabled::placeholder,
+    .st-key-adm_new_usr_prev input:disabled::placeholder {
+        color: #94A3B8 !important;
+        -webkit-text-fill-color: #94A3B8 !important;
+        font-weight: 400 !important;
+    }
+
     /* Botón primario de formularios alineado a la paleta Energy & Control */
     .stFormSubmitButton > button[kind="primary"],
     .stFormSubmitButton > button[data-testid="stBaseButton-primaryFormSubmit"] {
@@ -3749,10 +3776,10 @@ def renderizar_login() -> None:
                 )
 
                 usuario_auto = generar_usuario_automatico(reg_nombres, reg_apellidos, cuentas)
+                st.session_state["inp_reg_usuario_auto_preview"] = usuario_auto
                 u1, u2 = st.columns(2, gap="small")
                 u1.text_input(
                     "Usuario asignado (automático)",
-                    value=usuario_auto,
                     placeholder="Ej. MPerez",
                     disabled=True,
                     key="inp_reg_usuario_auto_preview",
@@ -6480,8 +6507,14 @@ def vista_administrador() -> None:
             a_nom = an1.text_input("Nombre(s)", placeholder="Ej. Carlos", key="adm_new_nom")
             a_ape = an2.text_input("Apellido(s)", placeholder="Ej. Santana", key="adm_new_ape")
             a_usr_auto = generar_usuario_automatico(a_nom, a_ape, cuentas)
+            st.session_state["adm_new_usr_prev"] = a_usr_auto
             au1, au2 = st.columns(2, gap="small")
-            au1.text_input("Usuario asignado (automático)", value=a_usr_auto, disabled=True, key="adm_new_usr_prev")
+            au1.text_input(
+                "Usuario asignado (automático)",
+                placeholder="Ej. CSantana",
+                disabled=True,
+                key="adm_new_usr_prev",
+            )
             a_dist = au2.selectbox("Distribuidora", list(TARIFAS_DISTRIBUIDORAS.keys()), key="adm_new_dist")
             a_email = st.text_input("Correo electrónico", placeholder="usuario@correo.com", key="adm_new_email")
             ap1, ap2 = st.columns(2, gap="small")
