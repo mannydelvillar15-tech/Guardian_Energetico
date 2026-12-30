@@ -181,6 +181,13 @@ CUSTOM_CSS = """
         background: linear-gradient(90deg, #B91C1C 0%, #C2410C 100%);
         color: #FFFFFF;
     }
+    .st-key-btn_dial_proyeccion button,
+    .st-key-btn_dial_acumulado button,
+    .st-key-btn_dial_sobre_700 button {
+        padding: 0.52rem 0.55rem !important;
+        font-size: 0.85rem !important;
+        white-space: nowrap !important;
+    }
     .dial-selector-hint {
         font-size: 0.76rem;
         font-weight: 700;
@@ -4166,23 +4173,23 @@ def renderizar_bloque_control_circuitos(key_prefix: str = "panel") -> None:
                 st.rerun()
 
 
-# ==================== VISTA 1: PANEL PRINCIPAL (ESTILO APP MÓVIL + PC) ====================
+# ==================== VISTA 1: PANEL PRINCIPAL (LIMPIO, SIN DUPLICAR CIRCUITOS) ====================
 def vista_panel_principal() -> None:
     renderizar_banner_estado()
 
-    col_izq, col_der = st.columns([1.08, 1.0], gap="large")
+    modo_dial = st.session_state.get("modo_dial", "proyeccion")
+    if modo_dial not in ("proyeccion", "acumulado", "sobre_700"):
+        modo_dial = "proyeccion"
+        st.session_state["modo_dial"] = "proyeccion"
 
-    # ---- COLUMNA IZQUIERDA: BOTONES MEJORADOS + MEDIDOR INTACTO + CUADRO SEGÚN SELECCIÓN ----
+    col_izq, col_der = st.columns([1.15, 0.95], gap="large")
+
+    # ---- COLUMNA IZQUIERDA: SELECTOR DE VISTA + VELOCÍMETRO INTACTO ----
     with col_izq:
         with st.container(border=True):
             st.markdown('<div class="dial-selector-hint">Selecciona la vista del medidor</div>', unsafe_allow_html=True)
 
-            modo_dial = st.session_state.get("modo_dial", "proyeccion")
-            if modo_dial not in ("proyeccion", "acumulado", "sobre_700"):
-                modo_dial = "proyeccion"
-                st.session_state["modo_dial"] = "proyeccion"
-
-            # Fila 1: Proyección de Cierre y Consumo Acumulado (botones pill modernos)
+            # Fila 1: Proyección de Cierre y Consumo Acumulado
             b_col1, b_col2 = st.columns(2, gap="small")
             with b_col1:
                 if st.button(
@@ -4213,7 +4220,7 @@ def vista_panel_principal() -> None:
                 st.session_state["modo_dial"] = "sobre_700"
                 st.rerun()
 
-            # Lógica de datos de la gráfica (sin tocar la función del velocímetro) y del cuadro único debajo
+            # Lógica de datos de la gráfica (sin tocar la función del velocímetro)
             min_sobre = int(umbral_bts1) + 1
             max_sobre = max(850, min_sobre + 149)
             valor_banner_ahorro = ahorro_rd
@@ -4318,28 +4325,8 @@ def vista_panel_principal() -> None:
                 total_desglose = costo_proy_rd
                 kwh_desglose = proy_kwh
 
-            # Render de la gráfica intacta y del cuadro único correspondiente
+            # Render del velocímetro intacto
             st.markdown(svg_html, unsafe_allow_html=True)
-            st.markdown(limpiar_html(kpi_html), unsafe_allow_html=True)
-
-            if desglose_activo:
-                prom_activo = (total_desglose / kwh_desglose) if kwh_desglose > 0 else 0.0
-                with st.expander(f"🧾 Ver desglose del cálculo — {titulo_desglose}", expanded=False):
-                    df_desg = pd.DataFrame(desglose_activo)
-                    st.dataframe(
-                        df_desg,
-                        use_container_width=True,
-                        hide_index=True,
-                        column_config={
-                            "kWh aplicados": st.column_config.NumberColumn(format="%.2f"),
-                            "Tarifa (RD$/kWh)": st.column_config.NumberColumn(format="RD$ %.2f"),
-                            "Subtotal (RD$)": st.column_config.NumberColumn(format="RD$ %.2f"),
-                        },
-                    )
-                    st.caption(
-                        f"Total: **RD$ {total_desglose:,.2f}** ÷ **{kwh_desglose:.1f} kWh** = "
-                        f"precio promedio ponderado de **RD$ {prom_activo:.2f}/kWh**."
-                    )
 
             if modo_dial == "sobre_700":
                 if nota_sobre700:
@@ -4375,6 +4362,31 @@ def vista_panel_principal() -> None:
                 unsafe_allow_html=True,
             )
 
+    # ---- COLUMNA DERECHA: FACTURACIÓN Y AHORRO + RESUMEN DE CALIDAD DE RED Y GABINETE ----
+    with col_der:
+        with st.container(border=True):
+            st.markdown("#### Facturación y Ahorro Estimado")
+            st.markdown(limpiar_html(kpi_html), unsafe_allow_html=True)
+
+            if desglose_activo:
+                prom_activo = (total_desglose / kwh_desglose) if kwh_desglose > 0 else 0.0
+                with st.expander(f"🧾 Ver desglose del cálculo — {titulo_desglose}", expanded=False):
+                    df_desg = pd.DataFrame(desglose_activo)
+                    st.dataframe(
+                        df_desg,
+                        use_container_width=True,
+                        hide_index=True,
+                        column_config={
+                            "kWh aplicados": st.column_config.NumberColumn(format="%.2f"),
+                            "Tarifa (RD$/kWh)": st.column_config.NumberColumn(format="RD$ %.2f"),
+                            "Subtotal (RD$)": st.column_config.NumberColumn(format="RD$ %.2f"),
+                        },
+                    )
+                    st.caption(
+                        f"Total: **RD$ {total_desglose:,.2f}** ÷ **{kwh_desglose:.1f} kWh** = "
+                        f"precio promedio ponderado de **RD$ {prom_activo:.2f}/kWh**."
+                    )
+
             if not en_riesgo_banner:
                 st.markdown(
                     limpiar_html(
@@ -4399,10 +4411,6 @@ def vista_panel_principal() -> None:
                     ),
                     unsafe_allow_html=True,
                 )
-
-    # ---- COLUMNA DERECHA: CONTROL DE CIRCUITOS (ENCENDER / APAGAR CONTACTORES) ----
-    with col_der:
-        renderizar_bloque_control_circuitos("panel")
 
         with st.container(border=True):
             st.markdown("#### Resumen de Calidad de Red y Gabinete")
