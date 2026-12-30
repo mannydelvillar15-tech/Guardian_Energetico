@@ -801,95 +801,143 @@ CUSTOM_CSS = """
 
     /* Tarjeta mejorada de la persona en sesión en la barra lateral */
     .sidebar-session-card {
-        background: rgba(15, 23, 42, 0.68);
-        border: 1px solid rgba(56, 189, 248, 0.28);
-        border-radius: 13px;
-        padding: 10px 11px;
+        background: linear-gradient(155deg, rgba(15, 23, 42, 0.88) 0%, rgba(30, 41, 59, 0.72) 100%);
+        border: 1px solid rgba(56, 189, 248, 0.26);
+        border-radius: 14px;
+        padding: 10px 12px;
         margin-bottom: 12px;
-        box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+        box-shadow: 0 4px 14px rgba(2, 6, 23, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+    }
+    .sidebar-session-meta {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        margin-bottom: 9px;
+    }
+    .sidebar-session-kicker {
+        font-size: 0.62rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #94A3B8 !important;
+    }
+    .sidebar-status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 0.66rem;
+        font-weight: 700;
+        color: #6EE7B7 !important;
+        white-space: nowrap;
+    }
+    .sidebar-online-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 999px;
+        background: #34D399;
+        box-shadow: 0 0 6px rgba(52, 211, 153, 0.85);
+        display: inline-block;
     }
     .sidebar-session-top {
         display: flex;
         align-items: center;
-        gap: 9px;
+        gap: 10px;
+    }
+    .sidebar-avatar-wrap {
+        position: relative;
+        width: 40px;
+        height: 40px;
+        flex-shrink: 0;
     }
     .sidebar-avatar {
-        width: 36px;
-        height: 36px;
+        width: 40px;
+        height: 40px;
         border-radius: 999px;
         background: linear-gradient(135deg, #2563EB 0%, #06B6D4 100%);
         color: #FFFFFF !important;
-        font-size: 0.82rem;
+        font-size: 0.86rem;
         font-weight: 800;
         display: flex;
         align-items: center;
         justify-content: center;
-        flex-shrink: 0;
         border: 1.5px solid rgba(186, 230, 253, 0.65);
         letter-spacing: 0.03em;
+        box-shadow: 0 2px 8px rgba(14, 165, 233, 0.30);
+    }
+    .sidebar-avatar-dot {
+        position: absolute;
+        right: 0;
+        bottom: 0;
+        width: 10px;
+        height: 10px;
+        border-radius: 999px;
+        background: #22C55E;
+        border: 2px solid #0F172A;
     }
     .sidebar-session-info {
         min-width: 0;
         flex: 1;
-        line-height: 1.22;
+        line-height: 1.25;
     }
     .sidebar-session-name {
-        font-size: 0.84rem;
+        font-size: 0.88rem;
         font-weight: 700;
         color: #F8FAFC !important;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
     }
-    .sidebar-session-handle {
-        font-size: 0.74rem;
-        font-weight: 700;
-        color: #38BDF8 !important;
-        margin-top: 1px;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
     .sidebar-session-email {
-        font-size: 0.69rem;
+        font-size: 0.71rem;
         color: #94A3B8 !important;
-        margin-top: 5px;
+        margin-top: 2px;
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
     }
-    .sidebar-session-badges {
+    .sidebar-session-footer {
         display: flex;
         align-items: center;
         justify-content: space-between;
         flex-wrap: wrap;
-        gap: 5px;
-        margin-top: 7px;
-        padding-top: 7px;
-        border-top: 1px solid rgba(148, 163, 184, 0.18);
+        gap: 6px;
+        margin-top: 9px;
+        padding-top: 8px;
+        border-top: 1px solid rgba(148, 163, 184, 0.16);
+    }
+    .sidebar-handle-chip {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 8px;
+        border-radius: 7px;
+        font-size: 0.72rem;
+        font-weight: 700;
+        background: rgba(56, 189, 248, 0.12);
+        border: 1px solid rgba(56, 189, 248, 0.30);
+        color: #38BDF8 !important;
+        max-width: 55%;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
     }
     .sidebar-role-badge {
         display: inline-flex;
         align-items: center;
         gap: 4px;
-        padding: 2px 8px;
+        padding: 2px 9px;
         border-radius: 999px;
-        font-size: 0.68rem;
+        font-size: 0.69rem;
         font-weight: 700;
         background: rgba(37, 99, 235, 0.28);
         border: 1px solid rgba(96, 165, 250, 0.45);
         color: #DBEAFE !important;
+        white-space: nowrap;
     }
     .sidebar-role-badge.principal {
-        background: rgba(245, 158, 11, 0.22);
+        background: rgba(245, 158, 11, 0.20);
         border-color: rgba(251, 191, 36, 0.48);
         color: #FEF3C7 !important;
-    }
-    .sidebar-status-dot {
-        font-size: 0.68rem;
-        font-weight: 600;
-        color: #6EE7B7 !important;
-        white-space: nowrap;
     }
 
     /* ==================== ESTILOS PANEL ADMINISTRADOR (DISEÑO PORTAL) ==================== */
@@ -2579,7 +2627,11 @@ DEFAULT_CODIGO_INVITACION = ""
 
 
 def obtener_iniciales_nombre(nombre: str, fallback: str = "GE") -> str:
-    partes = [p for p in re.split(r"\s+", (nombre or "").strip()) if p]
+    titulos = {"ing", "lic", "dr", "dra", "arq", "sr", "sra", "srta", "prof"}
+    partes_raw = [p for p in re.split(r"\s+", (nombre or "").strip()) if p]
+    partes = [p for p in partes_raw if re.sub(r"[^A-Za-z]", "", p).lower() not in titulos]
+    if not partes:
+        partes = partes_raw
     if len(partes) >= 2:
         return (partes[0][0] + partes[1][0]).upper()
     if len(partes) == 1 and len(partes[0]) >= 2:
@@ -3637,17 +3689,23 @@ with st.sidebar:
         limpiar_html(
             f"""
             <div class="sidebar-session-card">
+                <div class="sidebar-session-meta">
+                    <span class="sidebar-session-kicker">Sesión activa</span>
+                    <span class="sidebar-status-pill"><span class="sidebar-online-dot"></span>En línea</span>
+                </div>
                 <div class="sidebar-session-top">
-                    <div class="sidebar-avatar">{iniciales_sb}</div>
+                    <div class="sidebar-avatar-wrap">
+                        <div class="sidebar-avatar">{iniciales_sb}</div>
+                        <span class="sidebar-avatar-dot"></span>
+                    </div>
                     <div class="sidebar-session-info">
-                        <div class="sidebar-session-name">{nombre_ses_sb}</div>
-                        <div class="sidebar-session-handle">@{usr_ses_sb}</div>
+                        <div class="sidebar-session-name" title="{nombre_ses_sb}">{nombre_ses_sb}</div>
+                        <div class="sidebar-session-email" title="{email_ses_sb}">{email_ses_sb}</div>
                     </div>
                 </div>
-                <div class="sidebar-session-email">✉️ {email_ses_sb}</div>
-                <div class="sidebar-session-badges">
+                <div class="sidebar-session-footer">
+                    <span class="sidebar-handle-chip" title="@{usr_ses_sb}">@{usr_ses_sb}</span>
                     {rol_badge_html}
-                    <span class="sidebar-status-dot">● En línea</span>
                 </div>
             </div>
             """
