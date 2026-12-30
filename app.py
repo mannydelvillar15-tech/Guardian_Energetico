@@ -1420,6 +1420,129 @@ def calcular_metricas_habitos(df_diario: pd.DataFrame) -> dict:
     }
 
 
+# ==================== CONSUMO ESTIMADO POR CIRCUITO (DÍA / SEMANA / MES) ====================
+COLORES_CIRCUITOS = {
+    "K1":   {"fill": "#2563EB", "border": "#1E3A8A"},
+    "K2":   {"fill": "#0EA5E9", "border": "#0369A1"},
+    "K3":   {"fill": "#F59E0B", "border": "#B45309"},
+    "BASE": {"fill": "#6CE0B3", "border": "#1F8A64"},
+}
+
+
+def calcular_consumo_por_circuito(
+    df_diario: pd.DataFrame,
+    periodo: str,
+    nombres_circuitos: dict,
+    potencias_kw: dict,
+    estados_actuales: dict,
+) -> tuple[pd.DataFrame, pd.DataFrame, str]:
+    """
+    Calcula el consumo estimado (kWh) por circuito para el período seleccionado ('dia', 'semana' o 'mes'),
+    reconciliado con el total real medido por CT1/CT2 (kwh_ede).
+    Devuelve: (df_resumen_circuitos, df_detalle_diario_circuitos, etiqueta_periodo).
+    """
+    if df_diario is None or df_diario.empty:
+        return pd.DataFrame(), pd.DataFrame(), "Sin datos"
+
+    df_ord = df_diario.sort_values("fecha").copy()
+    if periodo == "dia":
+        df_sub = df_ord.tail(1).copy()
+        f_txt = _formatear_fecha_es(df_sub["fecha"].iloc[0].to_pydatetime())
+        eti_periodo = f"Día ({df_sub['dia_nombre'].iloc[0]} · {f_txt})"
+    elif periodo == "semana":
+        df_sub = df_ord.tail(7).copy()
+        f_ini = _formatear_fecha_es(df_sub["fecha"].iloc[0].to_pydatetime())
+        f_fin = _formatear_fecha_es(df_sub["fecha"].iloc[-1].to_pydatetime())
+        eti_periodo = f"Última Semana ({len(df_sub)} días · {f_ini} al {f_fin})"
+    else:
+        df_sub = df_ord.tail(31).copy()
+        f_ini = _formatear_fecha_es(df_sub["fecha"].iloc[0].to_pydatetime())
+        f_fin = _formatear_fecha_es(df_sub["fecha"].iloc[-1].to_pydatetime())
+        eti_periodo = f"Mes Completo ({len(df_sub)} días · {f_ini} al {f_fin})"
+
+    # Factores típicos de uso diario (h/día) ponderados por la potencia nominal (kW)
+    p_k1 = max(0.0, float(potencias_kw.get("K1", 2.5)))
+    p_k2 = max(0.0, float(potencias_kw.get("K2", 1.5)))
+    p_k3 = max(0.0, float(potencias_kw.get("K3", 1.5)))
+    p_base = max(0.1, float(potencias_kw.get("BASE", 1.2)))
+
+    filas_diarias = []
+    n_rows = len(df_sub)
+    for pos, (_, r) in enumerate(df_sub.iterrows()):
+        kwh_dia = max(0.0, float(r["kwh"]))
+        es_fin = bool(r["es_fin_de_semana"])
+        es_ultimo = (pos == n_rows - 1)
+
+        # Variación realista entre días laborables y fines de semana
+        f_k1 = 2.0 if es_fin else 2.5
+        f_k2 = 3.8 if es_fin else 2.8
+        f_k3 = 1.6 if es_fin else 2.0
+        f_base = 5.5 if es_fin else 5.0
+
+        # En el día en curso (o vista Día), reflejar inmediatamente los circuitos encendidos/apagados
+        if es_ultimo and periodo == "dia":
+            if not estados_actuales.get("K4", True):
+                w1, w2, w3, wb = 0.0, 0.0, 0.0, 0.0
+            else:
+                w1 = (p_k1 * f_k1) if estados_actuales.get("K1", True) else 0.0
+                w2 = (p_k2 * f_k2) if estados_actuales.get("K2", True) else 0.0
+                w3 = (p_k3 * f_k3) if estados_actuales.get("K3", True) else 0.0
+                wb = p_base * f_base
+        else:
+            w1 = p_k1 * f_k1
+            w2 = p_k2 * f_k2
+            w3 = p_k3 * f_k3
+            wb = p_base * f_base
+
+        w_tot = w1 + w2 + w3 + wb
+        if w_tot > 0 and kwh_dia > 0:
+            k1_d = kwh_dia * (w1 / w_tot)
+            k2_d = kwh_dia * (w2 / w_tot)
+            k3_d = kwh_dia * (w3 / w_tot)
+            kb_d = kwh_dia * (wb / w_tot)
+        else:
+            k1_d = k2_d = k3_d = kb_d = 0.0
+
+        filas_diarias.append({
+            "fecha_iso": str(r["fecha_iso"]),
+            "etiqueta": str(r["etiqueta"]),
+            "dia_nombre": str(r["dia_nombre"]),
+            "K1": round(k1_d, 2),
+            "K2": round(k2_d, 2),
+            "K3": round(k3_d, 2),
+            "BASE": round(kb_d, 2),
+            "Total": round(k1_d + k2_d + k3_d + kb_d, 2),
+        })
+
+    df_det = pd.DataFrame(filas_diarias)
+    total_periodo = float(df_det["Total"].sum()) if not df_det.empty else 0.0
+    denom = total_periodo if total_periodo > 0 else 1.0
+
+    canales_meta = [
+        ("K1",   nombres_circuitos.get("K1", "Relé K1"),                   p_k1,   bool(estados_actuales.get("K1", True))),
+        ("K2",   nombres_circuitos.get("K2", "Relé K2"),                   p_k2,   bool(estados_actuales.get("K2", True))),
+        ("K3",   nombres_circuitos.get("K3", "Relé K3"),                   p_k3,   bool(estados_actuales.get("K3", True))),
+        ("BASE", f"Cargas Base ({nombres_circuitos.get('K4', 'K4 General')})", p_base, bool(estados_actuales.get("K4", True))),
+    ]
+
+    filas_res = []
+    for clave, nombre_c, p_nom, est_on in canales_meta:
+        val_kwh = round(float(df_det[clave].sum()), 2) if not df_det.empty else 0.0
+        pct = round((val_kwh / denom) * 100.0, 1) if total_periodo > 0 else 0.0
+        filas_res.append({
+            "clave": clave,
+            "Circuito": nombre_c,
+            "Estado": "Encendido" if est_on else "Apagado",
+            "Pot. Nominal (kW)": p_nom,
+            "Energía (kWh)": val_kwh,
+            "% del Total": pct,
+            "color": COLORES_CIRCUITOS[clave]["fill"],
+            "border_color": COLORES_CIRCUITOS[clave]["border"],
+        })
+
+    return pd.DataFrame(filas_res), df_det, eti_periodo
+
+
 def _wedge_rounded_path(
     cx: float, cy: float, r_in: float, r_out: float,
     a_start_deg: float, a_end_deg: float, corner_r: float = 9.0,
@@ -1996,6 +2119,11 @@ def inicializar_estado() -> None:
         "nube_cargada_device": "",
         "modo_dial": "proyeccion",
         "sim_sobre_700_kwh": 750,
+        "periodo_circuitos": "semana",
+        "kw_nom_k1": 2.5,
+        "kw_nom_k2": 1.5,
+        "kw_nom_k3": 1.5,
+        "kw_nom_base": 1.2,
         "modo_automatico": True,
         "manual_k1": True,
         "manual_k2": False,
@@ -2052,6 +2180,7 @@ with st.sidebar:
     nav_items = [
         ("panel", "📊  Panel Principal"),
         ("historial", "📈  Historial y Hábitos de Consumo"),
+        ("circuitos", "🎛️  Control de Circuitos"),
         ("calidad", "⚡  Red Eléctrica"),
         ("tarifas", "📋  Tabla de Referencia de Tarifas"),
         ("simulador", "🧪  Simulador"),
@@ -2322,6 +2451,151 @@ def actualizar_contactor(canal: int, nuevo_valor: bool) -> None:
         st.toast(f"Relé K{canal} cambiado a {'ENCENDIDO' if nuevo_valor else 'APAGADO'} (Control Manual)")
 
 
+# ==================== COMPONENTE REUTILIZABLE: CONTROL DE CIRCUITOS ====================
+def renderizar_bloque_control_circuitos(key_prefix: str = "panel") -> None:
+    """Tarjeta interactiva de encendido/apagado de contactores K1–K4 y Modo Automático."""
+    with st.container(border=True):
+        h_col1, h_col2 = st.columns([1.15, 1.15])
+        with h_col1:
+            st.markdown("### Control de Circuitos")
+            st.caption("Enciende o apaga cada contactor desde tu teléfono u ordenador.")
+        with h_col2:
+            modo_auto_actual = (
+                bool(config_reles.get("modo_automatico", True))
+                if (usando_datos_vivos and config_reles is not None)
+                else bool(st.session_state["modo_automatico"])
+            )
+            nuevo_auto = st.toggle(
+                "Modo Automático",
+                value=modo_auto_actual,
+                disabled=equipo_offline,
+                key=f"toggle_modo_auto_{key_prefix}",
+            )
+            if nuevo_auto != modo_auto_actual:
+                if usando_datos_vivos and cliente_sb is not None:
+                    enviar_comando_supabase(
+                        cliente_sb, st.session_state["device_id"], {"modo_automatico": nuevo_auto}
+                    )
+                else:
+                    st.session_state["modo_automatico"] = nuevo_auto
+                    if not nuevo_auto:
+                        st.session_state["manual_k1"] = bool(lectura["estado_rele_1"])
+                        st.session_state["manual_k2"] = bool(lectura["estado_rele_2"])
+                        st.session_state["manual_k3"] = bool(lectura["estado_rele_3"])
+                        st.session_state["manual_k4"] = bool(lectura["estado_rele_4"])
+                st.rerun()
+
+        if equipo_offline:
+            st.warning("Equipo sin reporte reciente. Los interruptores se reactivarán al recuperar conexión.")
+
+        st.divider()
+
+        bloqueo_gral = falla_volt or falla_neutro or equipo_offline
+
+        def _es_pendiente(canal_num: int, estado_tel: bool) -> bool:
+            if not (usando_datos_vivos and config_reles is not None and not modo_auto_actual):
+                return False
+            obj = config_reles.get(f"rele_{canal_num}_objetivo")
+            return (obj is not None) and (bool(obj) != bool(estado_tel))
+
+        circuitos = [
+            {
+                "canal": 1,
+                "nombre": st.session_state["nombre_k1"],
+                "estado": bool(lectura.get("estado_rele_1", True)),
+                "bloqueado": bloqueo_gral,
+                "pendiente": _es_pendiente(1, bool(lectura.get("estado_rele_1", True))),
+                "sub_on": "Guardián Activo · Encendido" if modo_auto_actual else "Manual · Encendido",
+                "sub_off": (
+                    "Pausado por Protección / Inversor"
+                    if (modo_auto_actual and (fuente_actual == "INVERSOR" or kwh_ede >= umbral_bts1))
+                    else "Apagado"
+                ),
+            },
+            {
+                "canal": 2,
+                "nombre": st.session_state["nombre_k2"],
+                "estado": bool(lectura.get("estado_rele_2", True)),
+                "bloqueado": bloqueo_gral,
+                "pendiente": _es_pendiente(2, bool(lectura.get("estado_rele_2", True))),
+                "sub_on": "Ciclado Térmico · Encendido" if modo_auto_actual else "Manual · Encendido",
+                "sub_off": "Ciclado Térmico · En pausa" if modo_auto_actual else "Apagado",
+            },
+            {
+                "canal": 3,
+                "nombre": st.session_state["nombre_k3"],
+                "estado": bool(lectura.get("estado_rele_3", True)),
+                "bloqueado": bloqueo_gral or falla_motor,
+                "pendiente": _es_pendiente(3, bool(lectura.get("estado_rele_3", True))),
+                "sub_on": "Encendido · Sin rotor bloqueado",
+                "sub_off": "BLOQUEADO · Rotor trabado" if falla_motor else "Apagado",
+                "es_falla": falla_motor,
+            },
+            {
+                "canal": 4,
+                "nombre": st.session_state["nombre_k4"],
+                "estado": bool(lectura.get("estado_rele_4", True)),
+                "bloqueado": bloqueo_gral,
+                "pendiente": _es_pendiente(4, bool(lectura.get("estado_rele_4", True))),
+                "sub_on": "Cerrado · Protección Voltaje/Neutro OK",
+                "sub_off": "ABIERTO POR FALLA CRÍTICA" if (falla_volt or falla_neutro) else "Abierto manualmente",
+                "es_falla": falla_volt or falla_neutro,
+            },
+        ]
+
+        for idx, circ in enumerate(circuitos):
+            c_txt, c_tog = st.columns([3.2, 1.0])
+            es_falla = circ.get("es_falla", False)
+            sub_texto = circ["sub_on"] if circ["estado"] else circ["sub_off"]
+            clase_sub = (
+                "circuit-sub-fault"
+                if es_falla
+                else ("circuit-sub-on" if circ["estado"] else "circuit-sub-off")
+            )
+            badge_pend = '<span class="badge-pending">⏳ Aplicando...</span>' if circ["pendiente"] else ""
+            with c_txt:
+                st.markdown(
+                    f'<div class="circuit-title">{circ["nombre"]}{badge_pend}</div>'
+                    f'<div class="{clase_sub}">{sub_texto}</div>',
+                    unsafe_allow_html=True,
+                )
+            with c_tog:
+                val_tog = st.toggle(
+                    f"K{circ['canal']}",
+                    value=circ["estado"],
+                    disabled=circ["bloqueado"],
+                    key=f"tog_circuito_{key_prefix}_k{circ['canal']}",
+                    label_visibility="collapsed",
+                )
+                if val_tog != circ["estado"] and not circ["bloqueado"]:
+                    actualizar_contactor(circ["canal"], val_tog)
+                    st.rerun()
+            if idx < len(circuitos) - 1:
+                st.markdown("<hr style='margin:8px 0; border-color:#F1F5F9;'>", unsafe_allow_html=True)
+
+        if falla_motor:
+            st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+            rearme_pend = bool(usando_datos_vivos and config_reles and config_reles.get("reset_falla_motor_solicitado"))
+            if rearme_pend:
+                st.info("⏳ Rearme de motor solicitado. Esperando confirmación del ESP32-S3...")
+            elif st.button(
+                "🔄 Rearmar Protección de Motor (K3)",
+                type="primary",
+                disabled=equipo_offline,
+                key=f"btn_rearme_motor_{key_prefix}",
+                use_container_width=True,
+            ):
+                if usando_datos_vivos and cliente_sb is not None:
+                    enviar_comando_supabase(
+                        cliente_sb, st.session_state["device_id"], {"reset_falla_motor_solicitado": True}
+                    )
+                else:
+                    st.session_state["motor_falla_latched"] = False
+                    st.session_state["sim_i_motor"] = 12.0
+                st.success("Solicitud de rearme enviada.")
+                st.rerun()
+
+
 # ==================== VISTA 1: PANEL PRINCIPAL (ESTILO APP MÓVIL + PC) ====================
 def vista_panel_principal() -> None:
     renderizar_banner_estado()
@@ -2558,145 +2832,7 @@ def vista_panel_principal() -> None:
 
     # ---- COLUMNA DERECHA: CONTROL DE CIRCUITOS (ENCENDER / APAGAR CONTACTORES) ----
     with col_der:
-        with st.container(border=True):
-            h_col1, h_col2 = st.columns([1.15, 1.15])
-            with h_col1:
-                st.markdown("### Control de Circuitos")
-                st.caption("Enciende o apaga cada contactor desde tu teléfono u ordenador.")
-            with h_col2:
-                modo_auto_actual = (
-                    bool(config_reles.get("modo_automatico", True))
-                    if (usando_datos_vivos and config_reles is not None)
-                    else bool(st.session_state["modo_automatico"])
-                )
-                nuevo_auto = st.toggle(
-                    "Modo Automático",
-                    value=modo_auto_actual,
-                    disabled=equipo_offline,
-                    key="toggle_modo_auto_main",
-                )
-                if nuevo_auto != modo_auto_actual:
-                    if usando_datos_vivos and cliente_sb is not None:
-                        enviar_comando_supabase(
-                            cliente_sb, st.session_state["device_id"], {"modo_automatico": nuevo_auto}
-                        )
-                    else:
-                        st.session_state["modo_automatico"] = nuevo_auto
-                        if not nuevo_auto:
-                            st.session_state["manual_k1"] = bool(lectura["estado_rele_1"])
-                            st.session_state["manual_k2"] = bool(lectura["estado_rele_2"])
-                            st.session_state["manual_k3"] = bool(lectura["estado_rele_3"])
-                            st.session_state["manual_k4"] = bool(lectura["estado_rele_4"])
-                    st.rerun()
-
-            if equipo_offline:
-                st.warning("Equipo sin reporte reciente. Los interruptores se reactivarán al recuperar conexión.")
-
-            st.divider()
-
-            bloqueo_gral = falla_volt or falla_neutro or equipo_offline
-
-            def _es_pendiente(canal_num: int, estado_tel: bool) -> bool:
-                if not (usando_datos_vivos and config_reles is not None and not modo_auto_actual):
-                    return False
-                obj = config_reles.get(f"rele_{canal_num}_objetivo")
-                return (obj is not None) and (bool(obj) != bool(estado_tel))
-
-            circuitos = [
-                {
-                    "canal": 1,
-                    "nombre": st.session_state["nombre_k1"],
-                    "estado": bool(lectura.get("estado_rele_1", True)),
-                    "bloqueado": bloqueo_gral,
-                    "pendiente": _es_pendiente(1, bool(lectura.get("estado_rele_1", True))),
-                    "sub_on": "Guardián Activo · Encendido" if modo_auto_actual else "Manual · Encendido",
-                    "sub_off": (
-                        "Pausado por Protección / Inversor"
-                        if (modo_auto_actual and (fuente_actual == "INVERSOR" or kwh_ede >= umbral_bts1))
-                        else "Apagado"
-                    ),
-                },
-                {
-                    "canal": 2,
-                    "nombre": st.session_state["nombre_k2"],
-                    "estado": bool(lectura.get("estado_rele_2", True)),
-                    "bloqueado": bloqueo_gral,
-                    "pendiente": _es_pendiente(2, bool(lectura.get("estado_rele_2", True))),
-                    "sub_on": "Ciclado Térmico · Encendido" if modo_auto_actual else "Manual · Encendido",
-                    "sub_off": "Ciclado Térmico · En pausa" if modo_auto_actual else "Apagado",
-                },
-                {
-                    "canal": 3,
-                    "nombre": st.session_state["nombre_k3"],
-                    "estado": bool(lectura.get("estado_rele_3", True)),
-                    "bloqueado": bloqueo_gral or falla_motor,
-                    "pendiente": _es_pendiente(3, bool(lectura.get("estado_rele_3", True))),
-                    "sub_on": "Encendido · Sin rotor bloqueado",
-                    "sub_off": "BLOQUEADO · Rotor trabado" if falla_motor else "Apagado",
-                    "es_falla": falla_motor,
-                },
-                {
-                    "canal": 4,
-                    "nombre": st.session_state["nombre_k4"],
-                    "estado": bool(lectura.get("estado_rele_4", True)),
-                    "bloqueado": bloqueo_gral,
-                    "pendiente": _es_pendiente(4, bool(lectura.get("estado_rele_4", True))),
-                    "sub_on": "Cerrado · Protección Voltaje/Neutro OK",
-                    "sub_off": "ABIERTO POR FALLA CRÍTICA" if (falla_volt or falla_neutro) else "Abierto manualmente",
-                    "es_falla": falla_volt or falla_neutro,
-                },
-            ]
-
-            for idx, circ in enumerate(circuitos):
-                c_txt, c_tog = st.columns([3.2, 1.0])
-                es_falla = circ.get("es_falla", False)
-                sub_texto = circ["sub_on"] if circ["estado"] else circ["sub_off"]
-                clase_sub = (
-                    "circuit-sub-fault"
-                    if es_falla
-                    else ("circuit-sub-on" if circ["estado"] else "circuit-sub-off")
-                )
-                badge_pend = '<span class="badge-pending">⏳ Aplicando...</span>' if circ["pendiente"] else ""
-                with c_txt:
-                    st.markdown(
-                        f'<div class="circuit-title">{circ["nombre"]}{badge_pend}</div>'
-                        f'<div class="{clase_sub}">{sub_texto}</div>',
-                        unsafe_allow_html=True,
-                    )
-                with c_tog:
-                    val_tog = st.toggle(
-                        f"K{circ['canal']}",
-                        value=circ["estado"],
-                        disabled=circ["bloqueado"],
-                        key=f"tog_circuito_k{circ['canal']}",
-                        label_visibility="collapsed",
-                    )
-                    if val_tog != circ["estado"] and not circ["bloqueado"]:
-                        actualizar_contactor(circ["canal"], val_tog)
-                        st.rerun()
-                if idx < len(circuitos) - 1:
-                    st.markdown("<hr style='margin:8px 0; border-color:#F1F5F9;'>", unsafe_allow_html=True)
-
-            if falla_motor:
-                st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
-                rearme_pend = bool(usando_datos_vivos and config_reles and config_reles.get("reset_falla_motor_solicitado"))
-                if rearme_pend:
-                    st.info("⏳ Rearme de motor solicitado. Esperando confirmación del ESP32-S3...")
-                elif st.button(
-                    "🔄 Rearmar Protección de Motor (K3)",
-                    type="primary",
-                    disabled=equipo_offline,
-                    use_container_width=True,
-                ):
-                    if usando_datos_vivos and cliente_sb is not None:
-                        enviar_comando_supabase(
-                            cliente_sb, st.session_state["device_id"], {"reset_falla_motor_solicitado": True}
-                        )
-                    else:
-                        st.session_state["motor_falla_latched"] = False
-                        st.session_state["sim_i_motor"] = 12.0
-                    st.success("Solicitud de rearme enviada.")
-                    st.rerun()
+        renderizar_bloque_control_circuitos("panel")
 
         with st.container(border=True):
             st.markdown("#### Resumen de Calidad de Red y Gabinete")
@@ -3044,6 +3180,246 @@ def vista_historial_habitos() -> None:
                     )
                 else:
                     st.warning(err_pdf)
+
+
+# ==================== VISTA 1C: CONTROL DE CIRCUITOS Y CONSUMO POR CANAL ====================
+def vista_control_circuitos() -> None:
+    renderizar_banner_estado()
+    st.subheader("🎛️ Control de Circuitos y Energía Consumida")
+
+    # Cargar serie diaria (Supabase consumo_diario / telemetria o demo)
+    df_diario = None
+    origen_circ = "demo"
+    if usando_datos_vivos and cliente_sb is not None:
+        df_live, _, origen_circ = leer_historial_diario_supabase(cliente_sb, st.session_state["device_id"])
+        if df_live is not None and not df_live.empty:
+            df_diario = df_live
+    if df_diario is None:
+        df_diario = _construir_df_diario(HISTORIAL_DIARIO_DEMO)
+        origen_circ = "demo"
+
+    nombres_c = {
+        "K1": st.session_state["nombre_k1"],
+        "K2": st.session_state["nombre_k2"],
+        "K3": st.session_state["nombre_k3"],
+        "K4": st.session_state["nombre_k4"],
+    }
+    potencias_c = {
+        "K1": float(st.session_state.get("kw_nom_k1", 2.5)),
+        "K2": float(st.session_state.get("kw_nom_k2", 1.5)),
+        "K3": float(st.session_state.get("kw_nom_k3", 1.5)),
+        "BASE": float(st.session_state.get("kw_nom_base", 1.2)),
+    }
+    estados_c = {
+        "K1": bool(lectura.get("estado_rele_1", True)),
+        "K2": bool(lectura.get("estado_rele_2", True)),
+        "K3": bool(lectura.get("estado_rele_3", True)),
+        "K4": bool(lectura.get("estado_rele_4", True)),
+    }
+
+    periodo_act = st.session_state.get("periodo_circuitos", "semana")
+    if periodo_act not in ("dia", "semana", "mes"):
+        periodo_act = "semana"
+        st.session_state["periodo_circuitos"] = "semana"
+
+    df_res_c, df_det_c, eti_periodo = calcular_consumo_por_circuito(
+        df_diario, periodo_act, nombres_c, potencias_c, estados_c
+    )
+
+    col_ctrl, col_graf = st.columns([0.95, 1.25], gap="large")
+
+    # ---- COLUMNA IZQUIERDA: ENCENDIDO Y APAGADO DE CIRCUITOS ----
+    with col_ctrl:
+        renderizar_bloque_control_circuitos("vista_circ")
+
+        with st.expander("⚙️ Calibrar potencia nominal por circuito (kW)", expanded=False):
+            st.caption(
+                "Ajusta la potencia estimada de cada equipo para afinar el reparto de energía "
+                "cuando el medidor censa el total en acometida (CT1/CT2)."
+            )
+            p_c1, p_c2 = st.columns(2)
+            st.session_state["kw_nom_k1"] = p_c1.number_input(
+                "K1 (kW)", min_value=0.1, max_value=12.0,
+                value=float(st.session_state.get("kw_nom_k1", 2.5)), step=0.1, format="%.1f",
+                key="inp_kw_nom_k1",
+            )
+            st.session_state["kw_nom_k2"] = p_c2.number_input(
+                "K2 (kW)", min_value=0.1, max_value=12.0,
+                value=float(st.session_state.get("kw_nom_k2", 1.5)), step=0.1, format="%.1f",
+                key="inp_kw_nom_k2",
+            )
+            st.session_state["kw_nom_k3"] = p_c1.number_input(
+                "K3 Motor (kW)", min_value=0.1, max_value=12.0,
+                value=float(st.session_state.get("kw_nom_k3", 1.5)), step=0.1, format="%.1f",
+                key="inp_kw_nom_k3",
+            )
+            st.session_state["kw_nom_base"] = p_c2.number_input(
+                "Cargas Base (kW)", min_value=0.1, max_value=12.0,
+                value=float(st.session_state.get("kw_nom_base", 1.2)), step=0.1, format="%.1f",
+                key="inp_kw_nom_base",
+            )
+
+    # ---- COLUMNA DERECHA: GRÁFICA DE ENERGÍA POR CIRCUITO (DÍA / SEMANA / MES) ----
+    with col_graf:
+        with st.container(border=True):
+            st.markdown('<h4 class="card-title-center">Energía Consumida por Circuito</h4>', unsafe_allow_html=True)
+
+            # Botones selectores de período: Día / Semana / Mes
+            pb1, pb2, pb3 = st.columns(3, gap="small")
+            for col_p, key_p, lbl_p in [
+                (pb1, "dia",    "📅 Día"),
+                (pb2, "semana", "📆 Semana"),
+                (pb3, "mes",    "🗓️ Mes"),
+            ]:
+                with col_p:
+                    if st.button(
+                        lbl_p,
+                        key=f"btn_per_circ_{key_p}",
+                        type="primary" if periodo_act == key_p else "secondary",
+                        use_container_width=True,
+                    ):
+                        st.session_state["periodo_circuitos"] = key_p
+                        st.rerun()
+
+            total_per_kwh = float(df_res_c["Energía (kWh)"].sum()) if not df_res_c.empty else 0.0
+            costo_tot_per = calcular_factura_bts1_rd(total_per_kwh, cfg_tarifa)
+            precio_ef_per = (costo_tot_per / total_per_kwh) if total_per_kwh > 0 else 0.0
+
+            pill_cls = "source-pill-live" if origen_circ != "demo" else "source-pill-demo"
+            pill_lbl = "🟢 Datos en vivo" if origen_circ != "demo" else "📊 Datos de referencia"
+            st.markdown(
+                f'<div style="text-align:center; margin-top:6px;">'
+                f'<span class="{pill_cls}">{pill_lbl} · {eti_periodo} · Total: {total_per_kwh:,.1f} kWh</span>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
+
+            if not df_res_c.empty:
+                etiquetas_cortas = [
+                    c.split("(")[0].strip() if "(" in c else c
+                    for c in df_res_c["Circuito"]
+                ]
+                hover_circ = [
+                    (
+                        f"<b>{r['Circuito']}</b>"
+                        f"<br>Energía: <b>{r['Energía (kWh)']:.2f} kWh</b> ({r['% del Total']:.1f}%)"
+                        f"<br>Costo est.: <b>RD$ {r['Energía (kWh)'] * precio_ef_per:,.2f}</b>"
+                        f"<br>Estado actual: {r['Estado']}"
+                    )
+                    for _, r in df_res_c.iterrows()
+                ]
+                y_max_c = float(df_res_c["Energía (kWh)"].max())
+                y_top_c = max(5.0, y_max_c * 1.24)
+
+                fig_circ = go.Figure(
+                    data=[
+                        go.Bar(
+                            x=etiquetas_cortas,
+                            y=df_res_c["Energía (kWh)"],
+                            marker=dict(
+                                color=df_res_c["color"],
+                                line=dict(color=df_res_c["border_color"], width=1.8),
+                            ),
+                            text=[
+                                f"{v:.1f} kWh<br>({p:.0f}%)"
+                                for v, p in zip(df_res_c["Energía (kWh)"], df_res_c["% del Total"])
+                            ],
+                            textposition="outside",
+                            textfont=dict(size=10.5, color="#0F172A"),
+                            hovertext=hover_circ,
+                            hoverinfo="text",
+                        )
+                    ]
+                )
+                fig_circ.update_layout(
+                    height=330,
+                    bargap=0.34,
+                    margin=dict(l=16, r=16, t=18, b=24),
+                    yaxis=dict(
+                        title="Energía (kWh)",
+                        range=[0, y_top_c],
+                        showgrid=True,
+                        gridcolor="#E2E8F0",
+                        griddash="dot",
+                        zeroline=True,
+                        zerolinecolor="#CBD5E1",
+                    ),
+                    xaxis=dict(showgrid=False, tickfont=dict(size=11, color="#334155")),
+                    plot_bgcolor="rgba(0,0,0,0)",
+                    paper_bgcolor="rgba(0,0,0,0)",
+                )
+                try:
+                    fig_circ.update_layout(barcornerradius=8)
+                except (ValueError, TypeError):
+                    pass
+                st.plotly_chart(fig_circ, use_container_width=True)
+
+                # Tabla resumen de circuitos con costo estimado
+                df_tbl_c = df_res_c[["Circuito", "Estado", "Energía (kWh)", "% del Total"]].copy()
+                df_tbl_c["Costo Est. (RD$)"] = [
+                    f"RD$ {v * precio_ef_per:,.2f}" for v in df_res_c["Energía (kWh)"]
+                ]
+                df_tbl_c["% del Total"] = [f"{p:.1f}%" for p in df_res_c["% del Total"]]
+                st.dataframe(df_tbl_c, use_container_width=True, hide_index=True)
+
+                st.caption(
+                    "Nota técnica: la PCB v2.0 mide la corriente total en la acometida (CT1/CT2); "
+                    "el desglose por circuito estima la energía de K1–K3 según su potencia nominal configurada "
+                    "y el estado de cada relé, reconciliando el total con la energía medida."
+                )
+
+    # ---- FILA INFERIOR: EVOLUCIÓN DIARIA APILADA POR CIRCUITO (PARA SEMANA Y MES) ----
+    if periodo_act in ("semana", "mes") and not df_det_c.empty and len(df_det_c) > 1:
+        with st.container(border=True):
+            st.markdown(
+                f'<h4 class="card-title-center">Evolución Diaria por Circuito — {eti_periodo}</h4>',
+                unsafe_allow_html=True,
+            )
+            fig_stack = go.Figure()
+            series_meta = [
+                ("K1",   nombres_c["K1"].split("(")[0].strip()),
+                ("K2",   nombres_c["K2"].split("(")[0].strip()),
+                ("K3",   nombres_c["K3"].split("(")[0].strip()),
+                ("BASE", "Cargas Base (K4)"),
+            ]
+            for clave_s, nom_s in series_meta:
+                fig_stack.add_trace(
+                    go.Bar(
+                        name=nom_s,
+                        x=df_det_c["etiqueta"],
+                        y=df_det_c[clave_s],
+                        marker=dict(
+                            color=COLORES_CIRCUITOS[clave_s]["fill"],
+                            line=dict(color=COLORES_CIRCUITOS[clave_s]["border"], width=1.1),
+                        ),
+                        hovertemplate=f"<b>{nom_s}</b><br>%{{x}}: <b>%{{y:.2f}} kWh</b><extra></extra>",
+                    )
+                )
+            fig_stack.update_layout(
+                barmode="stack",
+                height=320,
+                bargap=0.26,
+                margin=dict(l=16, r=16, t=14, b=58),
+                yaxis=dict(
+                    title="Energía diaria (kWh)",
+                    showgrid=True,
+                    gridcolor="#E2E8F0",
+                    griddash="dot",
+                ),
+                xaxis=dict(
+                    type="category",
+                    tickangle=-90 if periodo_act == "mes" else 0,
+                    tickfont=dict(size=10.5, color="#475569"),
+                ),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="center", x=0.5),
+                plot_bgcolor="rgba(0,0,0,0)",
+                paper_bgcolor="rgba(0,0,0,0)",
+            )
+            try:
+                fig_stack.update_layout(barcornerradius=4)
+            except (ValueError, TypeError):
+                pass
+            st.plotly_chart(fig_stack, use_container_width=True)
 
 
 # ==================== VISTA 2: RED ELÉCTRICA Y CALIDAD DE SUMINISTRO ====================
@@ -3840,6 +4216,8 @@ if vista == "panel":
     vista_panel_principal()
 elif vista == "historial":
     vista_historial_habitos()
+elif vista == "circuitos":
+    vista_control_circuitos()
 elif vista == "calidad":
     vista_calidad_red()
 elif vista == "tarifas":
@@ -3856,7 +4234,7 @@ auto_ref_s = int(st.session_state.get("auto_refresh_s", 0))
 if (
     st.session_state["origen_datos"] == "Lectura en vivo desde Supabase"
     and auto_ref_s > 0
-    and vista in ("panel", "historial", "calidad", "tarifas")
+    and vista in ("panel", "historial", "circuitos", "calidad", "tarifas")
     and hasattr(st, "fragment")
 ):
     @st.fragment(run_every=timedelta(seconds=auto_ref_s))
