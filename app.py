@@ -611,6 +611,190 @@ CUSTOM_CSS = """
         }
     }
 
+    /* Indicador luminoso intermitente de fuente de energía (Red EDE vs Inversor) */
+    @keyframes geBlinkGreen {
+        0%, 100% {
+            background-color: #22C55E;
+            box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.75), 0 0 12px rgba(34, 197, 94, 0.95);
+            opacity: 1;
+        }
+        50% {
+            background-color: #15803D;
+            box-shadow: 0 0 0 6px rgba(34, 197, 94, 0.0), 0 0 3px rgba(34, 197, 94, 0.25);
+            opacity: 0.35;
+        }
+    }
+    @keyframes geBlinkAmber {
+        0%, 100% {
+            background-color: #F59E0B;
+            box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.75), 0 0 12px rgba(245, 158, 11, 0.95);
+            opacity: 1;
+        }
+        50% {
+            background-color: #B45309;
+            box-shadow: 0 0 0 6px rgba(245, 158, 11, 0.0), 0 0 3px rgba(245, 158, 11, 0.25);
+            opacity: 0.35;
+        }
+    }
+    @keyframes geBlinkRed {
+        0%, 100% {
+            background-color: #EF4444;
+            box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.75), 0 0 12px rgba(239, 68, 68, 0.95);
+            opacity: 1;
+        }
+        50% {
+            background-color: #991B1B;
+            box-shadow: 0 0 0 6px rgba(239, 68, 68, 0.0), 0 0 3px rgba(239, 68, 68, 0.25);
+            opacity: 0.35;
+        }
+    }
+    .source-lamp-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        margin-top: 4px;
+        margin-bottom: 12px;
+    }
+    .source-lamp-box {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 10px 12px;
+        border-radius: 13px;
+        border: 1.5px solid #E2E8F0;
+        background: #F8FAFC;
+        transition: all 0.2s ease;
+    }
+    .source-lamp-box.active-ede {
+        background: linear-gradient(135deg, #ECFDF5 0%, #F0FDF4 100%);
+        border-color: #34D399;
+        box-shadow: 0 3px 10px rgba(16, 185, 129, 0.14);
+    }
+    .source-lamp-box.active-inv {
+        background: linear-gradient(135deg, #FFFBEB 0%, #FEF3C7 100%);
+        border-color: #FBBF24;
+        box-shadow: 0 3px 10px rgba(245, 158, 11, 0.16);
+    }
+    .source-lamp-box.inactive {
+        opacity: 0.58;
+        background: #F8FAFC;
+        border-color: #E2E8F0;
+    }
+    .source-lamp-box.offline {
+        background: #FEF2F2;
+        border-color: #FCA5A5;
+    }
+    .source-bulb {
+        width: 16px;
+        height: 16px;
+        border-radius: 999px;
+        flex-shrink: 0;
+        border: 2px solid rgba(15, 23, 42, 0.12);
+    }
+    .source-bulb.ede-on {
+        background: #22C55E;
+        border-color: #86EFAC;
+        animation: geBlinkGreen 1.35s ease-in-out infinite;
+    }
+    .source-bulb.inv-on {
+        background: #F59E0B;
+        border-color: #FDE68A;
+        animation: geBlinkAmber 1.2s ease-in-out infinite;
+    }
+    .source-bulb.err-on {
+        background: #EF4444;
+        border-color: #FECACA;
+        animation: geBlinkRed 1.0s ease-in-out infinite;
+    }
+    .source-bulb.off {
+        background: #CBD5E1;
+        border-color: #E2E8F0;
+        box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.18);
+    }
+    .source-lamp-text {
+        min-width: 0;
+        line-height: 1.2;
+    }
+    .source-lamp-title {
+        font-size: 0.80rem;
+        font-weight: 800;
+        color: #0F172A;
+        letter-spacing: 0.02em;
+    }
+    .source-lamp-sub {
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: #475569;
+        margin-top: 2px;
+    }
+    .source-lamp-box.active-ede .source-lamp-sub { color: #047857; }
+    .source-lamp-box.active-inv .source-lamp-sub { color: #B45309; }
+    .source-lamp-box.offline .source-lamp-sub    { color: #B91C1C; }
+
+    /* Cuadrícula compacta 2x2 de parámetros de calidad de energía */
+    .pq-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 9px;
+        margin-bottom: 10px;
+    }
+    @media (max-width: 560px) {
+        .pq-grid, .source-lamp-grid {
+            grid-template-columns: 1fr;
+        }
+    }
+    .pq-card {
+        background: #F8FAFC;
+        border: 1px solid #E2E8F0;
+        border-radius: 12px;
+        padding: 9px 11px;
+    }
+    .pq-card.pq-warn {
+        background: #FFFBEB;
+        border-color: #FDE68A;
+    }
+    .pq-card.pq-err {
+        background: #FEF2F2;
+        border-color: #FECACA;
+    }
+    .pq-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        margin-bottom: 4px;
+    }
+    .pq-lbl {
+        font-size: 0.70rem;
+        font-weight: 700;
+        color: #64748B;
+        text-transform: uppercase;
+        letter-spacing: 0.03em;
+    }
+    .pq-val {
+        font-size: 0.98rem;
+        font-weight: 800;
+        color: #0F172A;
+        line-height: 1.2;
+        white-space: nowrap;
+    }
+    .pq-sub {
+        font-size: 0.72rem;
+        font-weight: 600;
+        color: #64748B;
+        margin-top: 2px;
+    }
+    .pq-badge {
+        padding: 2px 7px;
+        border-radius: 999px;
+        font-size: 0.67rem;
+        font-weight: 700;
+        white-space: nowrap;
+    }
+    .pq-badge.ok   { background: #DCFCE7; color: #166534; }
+    .pq-badge.warn { background: #FEF3C7; color: #92400E; }
+    .pq-badge.err  { background: #FEE2E2; color: #991B1B; }
+
     /* Pilotos LED físicos de puerta (J4) y estados 24/7 */
     .led-bar {
         display: flex;
@@ -4413,9 +4597,52 @@ def vista_panel_principal() -> None:
                 )
 
         with st.container(border=True):
-            st.markdown("#### Resumen de Calidad de Red y Gabinete")
-            badge_neutro = '<span class="badge-err">Asimetría Alta</span>' if falla_neutro else '<span class="badge-ok">Estable</span>'
-            badge_desb = '<span class="badge-warn">Desbalanceado</span>' if falla_desb else '<span class="badge-ok">Balance OK</span>'
+            st.markdown("#### ⚡ Calidad de Energía y Fuente Activa")
+
+            # Indicador luminoso intermitente: Red EDE vs. Inversor
+            if equipo_offline:
+                cls_box_ede, cls_bulb_ede, sub_ede = "offline", "err-on", "Sin reporte"
+                cls_box_inv, cls_bulb_inv, sub_inv = "inactive", "off", "Sin datos"
+            elif fuente_actual == "EDE":
+                cls_box_ede, cls_bulb_ede, sub_ede = "active-ede", "ede-on", "ENCENDIDA · 60 Hz"
+                cls_box_inv, cls_bulb_inv, sub_inv = "inactive", "off", "En espera"
+            else:
+                cls_box_ede, cls_bulb_ede, sub_ede = "inactive", "off", "Sin suministro"
+                sub_inv_extra = f" · {kwh_inv:.1f} kWh" if kwh_inv > 0 else ""
+                cls_box_inv, cls_bulb_inv, sub_inv = "active-inv", "inv-on", f"ACTIVO{sub_inv_extra}"
+
+            # Cálculos clave de calidad de energía para el usuario
+            v_min_ph = min(v_l1, v_l2)
+            v_max_ph = max(v_l1, v_l2)
+            if v_min_ph < 95.0:
+                pq_v_cls, pq_v_bcls, pq_v_btxt = "pq-err", "err", "Voltaje Bajo"
+            elif v_max_ph > 135.0:
+                pq_v_cls, pq_v_bcls, pq_v_btxt = "pq-err", "err", "Sobretensión"
+            elif v_min_ph < 108.0 or v_max_ph > 128.0:
+                pq_v_cls, pq_v_bcls, pq_v_btxt = "pq-warn", "warn", "Precaución"
+            else:
+                pq_v_cls, pq_v_bcls, pq_v_btxt = "", "ok", "Estable"
+
+            if falla_neutro:
+                pq_n_cls, pq_n_bcls, pq_n_btxt = "pq-err", "err", "Neutro Flotante"
+            elif dif_v > 10.0:
+                pq_n_cls, pq_n_bcls, pq_n_btxt = "pq-warn", "warn", "Revisar ΔV"
+            else:
+                pq_n_cls, pq_n_bcls, pq_n_btxt = "", "ok", "Estable"
+
+            if falla_desb:
+                pq_d_cls, pq_d_bcls, pq_d_btxt = "pq-warn", "warn", "Desbalanceado"
+            else:
+                pq_d_cls, pq_d_bcls, pq_d_btxt = "", "ok", "Balance OK"
+
+            s_aparente_kva = ((v_l1 * i_l1) + (v_l2 * i_l2)) / 1000.0
+            if fp_prom >= 0.90:
+                pq_fp_cls, pq_fp_bcls, pq_fp_btxt = "", "ok", "Óptimo"
+            elif fp_prom >= 0.80:
+                pq_fp_cls, pq_fp_bcls, pq_fp_btxt = "pq-warn", "warn", "Aceptable"
+            else:
+                pq_fp_cls, pq_fp_bcls, pq_fp_btxt = "pq-err", "err", "FP Bajo"
+
             if temp_gabinete_c is None:
                 txt_temp = "Sin sensor DS18B20"
                 badge_temp = '<span class="badge-warn">N/D</span>'
@@ -4430,16 +4657,58 @@ def vista_panel_principal() -> None:
             st.markdown(
                 limpiar_html(
                     f"""
-                    <div class="diag-row">
-                        <span><strong>Fases L1 / L2</strong> ({i_l1:.1f} A · {i_l2:.1f} A)</span>
-                        {badge_desb}
+                    <div class="source-lamp-grid">
+                        <div class="source-lamp-box {cls_box_ede}">
+                            <span class="source-bulb {cls_bulb_ede}"></span>
+                            <div class="source-lamp-text">
+                                <div class="source-lamp-title">⚡ RED EDE</div>
+                                <div class="source-lamp-sub">{sub_ede}</div>
+                            </div>
+                        </div>
+                        <div class="source-lamp-box {cls_box_inv}">
+                            <span class="source-bulb {cls_bulb_inv}"></span>
+                            <div class="source-lamp-text">
+                                <div class="source-lamp-title">🔋 INVERSOR</div>
+                                <div class="source-lamp-sub">{sub_inv}</div>
+                            </div>
+                        </div>
                     </div>
-                    <div class="diag-row">
-                        <span><strong>Neutro</strong> (ΔV = {dif_v:.1f} V · I<sub>N</sub> ≈ {i_neutro:.1f} A)</span>
-                        {badge_neutro}
+                    <div class="pq-grid">
+                        <div class="pq-card {pq_v_cls}">
+                            <div class="pq-top">
+                                <span class="pq-lbl">Tensión L1 / L2</span>
+                                <span class="pq-badge {pq_v_bcls}">{pq_v_btxt}</span>
+                            </div>
+                            <div class="pq-val">{v_l1:.1f} / {v_l2:.1f} V</div>
+                            <div class="pq-sub">Rango seguro: 95 – 135 V</div>
+                        </div>
+                        <div class="pq-card {pq_n_cls}">
+                            <div class="pq-top">
+                                <span class="pq-lbl">Neutro y ΔV</span>
+                                <span class="pq-badge {pq_n_bcls}">{pq_n_btxt}</span>
+                            </div>
+                            <div class="pq-val">ΔV {dif_v:.1f} V · I<sub>N</sub> {i_neutro:.1f} A</div>
+                            <div class="pq-sub">Asimetría máx.: 18 V</div>
+                        </div>
+                        <div class="pq-card {pq_d_cls}">
+                            <div class="pq-top">
+                                <span class="pq-lbl">Balance Fases</span>
+                                <span class="pq-badge {pq_d_bcls}">{pq_d_btxt}</span>
+                            </div>
+                            <div class="pq-val">{desb_pct:.1f}% desbalance</div>
+                            <div class="pq-sub">L1: {i_l1:.1f} A · L2: {i_l2:.1f} A</div>
+                        </div>
+                        <div class="pq-card {pq_fp_cls}">
+                            <div class="pq-top">
+                                <span class="pq-lbl">Carga y FP</span>
+                                <span class="pq-badge {pq_fp_bcls}">{pq_fp_btxt}</span>
+                            </div>
+                            <div class="pq-val">{pot_kw:.2f} kW · FP {fp_prom:.2f}</div>
+                            <div class="pq-sub">Aparente: {s_aparente_kva:.2f} kVA</div>
+                        </div>
                     </div>
-                    <div class="diag-row">
-                        <span><strong>Temperatura Gabinete (J3)</strong> ({txt_temp})</span>
+                    <div class="diag-row" style="padding:6px 2px;">
+                        <span><strong>🌡️ Gabinete (J3)</strong> · {txt_temp}</span>
                         {badge_temp}
                     </div>
                     <div class="led-bar">
