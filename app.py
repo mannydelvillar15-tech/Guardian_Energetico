@@ -5,6 +5,8 @@ import json
 import math
 import os
 import re
+import secrets
+import unicodedata
 from datetime import datetime, timedelta, timezone
 import pandas as pd
 import plotly.graph_objects as go
@@ -674,36 +676,36 @@ CUSTOM_CSS = """
         letter-spacing: -0.01em;
     }
 
-    /* Pantalla de Acceso (Login + Crear Cuenta) con Logo a la izquierda */
+    /* Pantalla de Acceso Compacta (Login / Crear Cuenta / Recuperar) sin scroll */
     .auth-brand-card {
         background: linear-gradient(160deg, #FFFFFF 0%, #EFF6FF 65%, #ECFEFF 100%);
         border: 1px solid #DBEAFE;
-        border-radius: 20px;
-        padding: 34px 26px;
+        border-radius: 18px;
+        padding: 26px 20px;
         text-align: center;
-        box-shadow: 0 8px 28px rgba(15, 23, 42, 0.06);
+        box-shadow: 0 6px 22px rgba(15, 23, 42, 0.06);
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: center;
-        min-height: 440px;
+        min-height: 330px;
     }
     .auth-logo-img {
         width: 100%;
-        max-width: 265px;
+        max-width: 195px;
         height: auto;
         display: block;
-        margin: 0 auto 14px auto;
+        margin: 0 auto 10px auto;
     }
     .auth-divider {
-        width: 68px;
-        height: 4px;
+        width: 58px;
+        height: 3.5px;
         border-radius: 999px;
         background: linear-gradient(90deg, #0F172A 0%, #2563EB 55%, #10B981 100%);
-        margin: 4px auto 14px auto;
+        margin: 2px auto 10px auto;
     }
     .auth-app-name {
-        font-size: 1.72rem;
+        font-size: 1.42rem;
         font-weight: 800;
         color: #0F172A;
         letter-spacing: -0.02em;
@@ -711,37 +713,33 @@ CUSTOM_CSS = """
         margin: 0;
     }
     .auth-app-sub {
-        font-size: 0.88rem;
+        font-size: 0.80rem;
         font-weight: 600;
         color: #475569;
-        margin-top: 6px;
-        margin-bottom: 20px;
+        margin-top: 5px;
+        margin-bottom: 0;
     }
-    .auth-features {
-        width: 100%;
-        display: flex;
-        flex-direction: column;
-        gap: 9px;
-        text-align: left;
-        margin-top: 4px;
+    .auth-form-title {
+        font-size: 1.16rem;
+        font-weight: 800;
+        color: #0F172A;
+        margin: 2px 0 2px 0;
+        line-height: 1.2;
     }
-    .auth-feat-item {
-        background: rgba(255, 255, 255, 0.86);
-        border: 1px solid #E2E8F0;
-        border-radius: 12px;
-        padding: 9px 13px;
-        font-size: 0.84rem;
-        font-weight: 600;
-        color: #1E293B;
-        display: flex;
-        align-items: center;
-        gap: 9px;
+    .auth-form-sub {
+        font-size: 0.80rem;
+        color: #64748B;
+        margin: 0 0 8px 0;
+        line-height: 1.3;
     }
     @media (max-width: 768px) {
         .auth-brand-card {
             min-height: auto;
-            padding: 22px 18px;
-            margin-bottom: 12px;
+            padding: 18px 16px;
+            margin-bottom: 10px;
+        }
+        .auth-logo-img {
+            max-width: 165px;
         }
     }
     /* Botón primario de formularios alineado a la paleta Energy & Control */
@@ -751,9 +749,9 @@ CUSTOM_CSS = """
         border: none !important;
         color: #FFFFFF !important;
         font-weight: 700 !important;
-        border-radius: 12px !important;
-        padding: 0.60rem 1rem !important;
-        box-shadow: 0 4px 14px rgba(37, 99, 235, 0.28) !important;
+        border-radius: 10px !important;
+        padding: 0.50rem 0.90rem !important;
+        box-shadow: 0 4px 12px rgba(37, 99, 235, 0.26) !important;
     }
     .stFormSubmitButton > button[kind="primary"]:hover,
     .stFormSubmitButton > button[data-testid="stBaseButton-primaryFormSubmit"]:hover {
@@ -2192,22 +2190,80 @@ def generar_pdf_historial(
     return buf.getvalue(), None
 
 
-# ==================== GESTIÓN DE CUENTAS (INICIAR SESIÓN Y CREAR CUENTA) ====================
+# ==================== GESTIÓN DE CUENTAS (LOGIN, REGISTRO Y RECUPERACIÓN) ====================
 ARCHIVO_USUARIOS_LOCAL = os.path.join(
     os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else ".",
     "usuarios_guardian.json",
 )
 EMAIL_REGEX = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+PARTICULAS_APELLIDO = {"de", "del", "la", "las", "los", "da", "do", "dos", "san", "santa"}
 
 
 def _hash_password(password: str, salt: str = "GE_RD_v2_2026") -> str:
     return hashlib.sha256(f"{salt}:{password}".encode("utf-8")).hexdigest()
 
 
+def _normalizar_texto_usuario(texto: str) -> str:
+    """Elimina tildes/diacríticos y deja solo letras ASCII y espacios."""
+    nfkd = unicodedata.normalize("NFKD", texto or "")
+    sin_acentos = "".join(c for c in nfkd if not unicodedata.combining(c))
+    solo_letras = re.sub(r"[^A-Za-z\s]", " ", sin_acentos)
+    return re.sub(r"\s+", " ", solo_letras).strip()
+
+
+def generar_usuario_automatico(
+    nombres: str,
+    apellidos: str = "",
+    cuentas_existentes: dict | None = None,
+) -> str:
+    """
+    Construye el usuario automáticamente: primera letra del primer nombre en mayúscula
+    seguida del primer apellido (soporta apellidos compuestos como 'Del Villar' o 'De la Rosa').
+    """
+    palabras_nom = _normalizar_texto_usuario(nombres).split()
+    palabras_ape = _normalizar_texto_usuario(apellidos).split()
+
+    # Respaldo si el usuario escribe nombre y apellido juntos en el primer campo
+    if not palabras_ape and len(palabras_nom) >= 2:
+        palabras_ape = palabras_nom[1:]
+        palabras_nom = [palabras_nom[0]]
+
+    if not palabras_nom or not palabras_ape:
+        return ""
+
+    inicial_nombre = palabras_nom[0][0].upper()
+
+    # Extraer primer apellido (agrupando partículas compuestas iniciales si existen)
+    partes_primer_ape: list[str] = []
+    for p in palabras_ape:
+        partes_primer_ape.append(p.capitalize())
+        if p.lower() not in PARTICULAS_APELLIDO:
+            break
+    primer_apellido = "".join(partes_primer_ape)
+    base_user = f"{inicial_nombre}{primer_apellido}"
+
+    if not cuentas_existentes:
+        return base_user
+
+    usados = {
+        str(u.get("username", "")).strip().lower()
+        for u in cuentas_existentes.values()
+        if isinstance(u, dict) and u.get("username")
+    }
+    if base_user.lower() not in usados:
+        return base_user
+
+    sufijo = 2
+    while f"{base_user}{sufijo}".lower() in usados:
+        sufijo += 1
+    return f"{base_user}{sufijo}"
+
+
 def _cuentas_por_defecto() -> dict:
     return {
         "admin@guardianrd.com": {
             "nombre": "Propietario Demo",
+            "username": "Admin",
             "email": "admin@guardianrd.com",
             "password_hash": _hash_password("guardian2026"),
             "device_id": "ESP32_RD_001",
@@ -2226,7 +2282,10 @@ def cargar_usuarios_locales(ruta_archivo: str = ARCHIVO_USUARIOS_LOCAL) -> dict:
             if isinstance(guardados, dict):
                 for correo, datos in guardados.items():
                     if isinstance(datos, dict) and datos.get("password_hash"):
-                        cuentas[str(correo).strip().lower()] = datos
+                        correo_norm = str(correo).strip().lower()
+                        if not datos.get("username"):
+                            datos["username"] = generar_usuario_automatico(datos.get("nombre", ""), "") or correo_norm.split("@")[0]
+                        cuentas[correo_norm] = datos
     except Exception:
         pass
     return cuentas
@@ -2241,22 +2300,44 @@ def guardar_usuarios_locales(cuentas: dict, ruta_archivo: str = ARCHIVO_USUARIOS
         return False
 
 
+def buscar_cuenta_por_identificador(cuentas: dict, identificador: str) -> tuple[str | None, dict | None]:
+    """Busca una cuenta por correo electrónico o por nombre de usuario (insensible a mayúsculas)."""
+    clave_id = identificador.strip().lower()
+    if not clave_id:
+        return None, None
+    if clave_id in cuentas:
+        return clave_id, cuentas[clave_id]
+    for correo_k, datos in cuentas.items():
+        if str(datos.get("username", "")).strip().lower() == clave_id:
+            return correo_k, datos
+    coincidencias = [(k, u) for k, u in cuentas.items() if k.split("@")[0] == clave_id]
+    if len(coincidencias) == 1:
+        return coincidencias[0]
+    return None, None
+
+
 def registrar_nueva_cuenta(
     cuentas: dict,
-    nombre: str,
+    nombres: str,
+    apellidos: str,
     email: str,
     password: str,
     confirm_password: str,
-    device_id: str = "ESP32_RD_001",
     distribuidora: str = "Edesur",
     ruta_archivo: str = ARCHIVO_USUARIOS_LOCAL,
 ) -> tuple[bool, str, dict | None]:
-    nombre_limpio = nombre.strip()
+    nombres_limpios = nombres.strip()
+    apellidos_limpios = apellidos.strip()
     email_limpio = email.strip().lower()
-    dev_limpio = device_id.strip() or "ESP32_RD_001"
 
-    if len(nombre_limpio) < 2:
-        return False, "Ingresa tu nombre completo (al menos 2 caracteres).", None
+    if len(nombres_limpios) < 2:
+        return False, "Ingresa tu primer nombre (al menos 2 caracteres).", None
+    if len(apellidos_limpios) < 2:
+        return False, "Ingresa tu primer apellido (al menos 2 caracteres).", None
+
+    username_gen = generar_usuario_automatico(nombres_limpios, apellidos_limpios, cuentas)
+    if len(username_gen) < 2:
+        return False, "No se pudo generar el usuario; verifica tu nombre y apellido.", None
     if not EMAIL_REGEX.match(email_limpio):
         return False, "Ingresa un correo electrónico válido (ej. nombre@correo.com).", None
     if email_limpio in cuentas:
@@ -2267,33 +2348,50 @@ def registrar_nueva_cuenta(
         return False, "Las contraseñas no coinciden.", None
 
     nuevo_usuario = {
-        "nombre": nombre_limpio,
+        "nombre": f"{nombres_limpios} {apellidos_limpios}".strip(),
+        "nombres": nombres_limpios,
+        "apellidos": apellidos_limpios,
+        "username": username_gen,
         "email": email_limpio,
         "password_hash": _hash_password(password),
-        "device_id": dev_limpio,
+        "device_id": "ESP32_RD_001",
         "distribuidora": distribuidora if distribuidora in TARIFAS_DISTRIBUIDORAS else "Edesur",
         "creado_en": ahora_rd().isoformat(),
     }
     cuentas[email_limpio] = nuevo_usuario
     guardar_usuarios_locales(cuentas, ruta_archivo=ruta_archivo)
-    return True, "Cuenta creada correctamente.", nuevo_usuario
+    return True, f"Cuenta creada. Tu usuario asignado es: {username_gen}", nuevo_usuario
 
 
 def verificar_credenciales(cuentas: dict, identificador: str, password: str) -> tuple[bool, dict | None]:
-    clave_id = identificador.strip().lower()
-    if not clave_id or not password:
+    if not identificador.strip() or not password:
         return False, None
-    usuario = cuentas.get(clave_id)
-    if usuario is None:
-        # Permitir iniciar también con el prefijo del usuario antes de '@' si es único
-        coincidencias = [u for k, u in cuentas.items() if k.split("@")[0] == clave_id]
-        if len(coincidencias) == 1:
-            usuario = coincidencias[0]
+    _, usuario = buscar_cuenta_por_identificador(cuentas, identificador)
     if usuario is None:
         return False, None
     if usuario.get("password_hash") == _hash_password(password):
         return True, usuario
     return False, None
+
+
+def restablecer_contrasena_cuenta(
+    cuentas: dict,
+    email_objetivo: str,
+    nueva_password: str,
+    confirmar_password: str,
+    ruta_archivo: str = ARCHIVO_USUARIOS_LOCAL,
+) -> tuple[bool, str]:
+    clave_correo = email_objetivo.strip().lower()
+    if clave_correo not in cuentas:
+        return False, "La cuenta no fue encontrada."
+    if len(nueva_password) < 6:
+        return False, "La nueva contraseña debe tener al menos 6 caracteres."
+    if nueva_password != confirmar_password:
+        return False, "Las contraseñas no coinciden."
+    cuentas[clave_correo]["password_hash"] = _hash_password(nueva_password)
+    cuentas[clave_correo]["actualizado_en"] = ahora_rd().isoformat()
+    guardar_usuarios_locales(cuentas, ruta_archivo=ruta_archivo)
+    return True, "Contraseña actualizada correctamente. Ya puedes iniciar sesión."
 
 
 # ==================== INICIALIZACIÓN DE ESTADO DE SESIÓN ====================
@@ -2302,7 +2400,12 @@ def inicializar_estado() -> None:
         "autenticado": False,
         "modo_acceso": "login",
         "usuario_actual": "Propietario Demo",
-        "email_actual": "admin@guardianrd.com",
+        "username_actual": "",
+        "email_actual": "",
+        "login_aviso_ok": "",
+        "rec_email_objetivo": "",
+        "rec_username_objetivo": "",
+        "rec_codigo_generado": "",
         "usuarios_registrados": cargar_usuarios_locales(),
         "vista_actual": "panel",
         "origen_datos": "Simulador interactivo (sin hardware)",
@@ -2361,10 +2464,43 @@ def inicializar_estado() -> None:
 inicializar_estado()
 
 
-# ==================== PANTALLA DE ACCESO (INICIAR SESIÓN Y CREAR CUENTA) ====================
+# ==================== PANTALLA DE ACCESO (INICIAR SESIÓN, CREAR CUENTA Y RECUPERAR) ====================
+AUTH_COMPACT_CSS = """
+<style>
+    .block-container {
+        padding-top: 1.55rem !important;
+        padding-bottom: 0.6rem !important;
+        max-width: 940px !important;
+    }
+    div[data-testid="stVerticalBlock"] {
+        gap: 0.48rem !important;
+    }
+    div[data-testid="stVerticalBlockBorderWrapper"] {
+        padding: 0.85rem 1.05rem !important;
+    }
+    .stTextInput label, .stSelectbox label {
+        font-size: 0.80rem !important;
+        font-weight: 600 !important;
+        margin-bottom: 2px !important;
+        min-height: 0 !important;
+    }
+    .stTextInput input, .stSelectbox div[data-baseweb="select"] > div {
+        min-height: 36px !important;
+        font-size: 0.88rem !important;
+    }
+    .block-container .stButton > button {
+        padding: 0.44rem 0.65rem !important;
+        font-size: 0.84rem !important;
+        border-radius: 10px !important;
+    }
+</style>
+"""
+
+
 def _activar_sesion_usuario(datos_usuario: dict) -> None:
     st.session_state["autenticado"] = True
     st.session_state["usuario_actual"] = datos_usuario.get("nombre", "Propietario")
+    st.session_state["username_actual"] = datos_usuario.get("username", "")
     st.session_state["email_actual"] = datos_usuario.get("email", "")
     st.session_state["device_id"] = datos_usuario.get("device_id", "ESP32_RD_001")
     dist_u = datos_usuario.get("distribuidora", "Edesur")
@@ -2377,161 +2513,269 @@ def _activar_sesion_usuario(datos_usuario: dict) -> None:
             "tarifa_t3": vals["tarifa_t3"],
             "tarifa_alta_rd": vals["tarifa_alta_rd"],
         })
+    st.session_state["login_aviso_ok"] = ""
+    st.session_state["rec_email_objetivo"] = ""
+    st.session_state["rec_username_objetivo"] = ""
+    st.session_state["rec_codigo_generado"] = ""
     st.session_state["vista_actual"] = "panel"
 
 
 def renderizar_login() -> None:
-    st.markdown("<div style='height:1.2rem;'></div>", unsafe_allow_html=True)
+    st.markdown(AUTH_COMPACT_CSS, unsafe_allow_html=True)
 
-    # Centrar el conjunto split-screen (Logo a la izquierda + Casillas de llenado a la derecha)
-    _, col_wrap, _ = st.columns([0.12, 2.4, 0.12])
-    with col_wrap:
-        col_logo, col_form = st.columns([1.0, 1.18], gap="large")
+    col_logo, col_form = st.columns([0.92, 1.28], gap="medium")
 
-        # ---- COLUMNA IZQUIERDA: LOGO ENERGY & CONTROL + NOMBRE "GUARDIÁN ENERGÉTICO" DEBAJO ----
-        with col_logo:
-            logo_uri = obtener_logo_energy_control_data_uri()
-            brand_html = f"""
-            <div class="auth-brand-card">
-                <img src="{logo_uri}" alt="Energy &amp; Control" class="auth-logo-img" />
-                <div class="auth-divider"></div>
-                <div class="auth-app-name">Guardián Energético</div>
-                <div class="auth-app-sub">Sistema Inteligente BTS-1 · RD v2.0</div>
-                <div class="auth-features">
-                    <div class="auth-feat-item"><span>⚡</span><span>Control de consumo y prevención del salto tarifario</span></div>
-                    <div class="auth-feat-item"><span>🎛️</span><span>Encendido y apagado remoto de circuitos K1–K4</span></div>
-                    <div class="auth-feat-item"><span>📊</span><span>Monitoreo 24/7, hábitos diarios y reportes PDF/Excel</span></div>
-                </div>
-            </div>
-            """
-            st.markdown(limpiar_html(brand_html), unsafe_allow_html=True)
+    # ---- COLUMNA IZQUIERDA: LOGO ENERGY & CONTROL + NOMBRE "GUARDIÁN ENERGÉTICO" DEBAJO ----
+    with col_logo:
+        logo_uri = obtener_logo_energy_control_data_uri()
+        brand_html = f"""
+        <div class="auth-brand-card">
+            <img src="{logo_uri}" alt="Energy &amp; Control" class="auth-logo-img" />
+            <div class="auth-divider"></div>
+            <div class="auth-app-name">Guardián Energético</div>
+            <div class="auth-app-sub">Sistema Inteligente BTS-1 · RD v2.0</div>
+        </div>
+        """
+        st.markdown(limpiar_html(brand_html), unsafe_allow_html=True)
 
-        # ---- COLUMNA DERECHA: CASILLAS DE LLENADO (INICIAR SESIÓN / CREAR CUENTA) ----
-        with col_form:
-            with st.container(border=True):
-                modo_acceso = st.session_state.get("modo_acceso", "login")
-                if modo_acceso not in ("login", "registro"):
-                    modo_acceso = "login"
+    # ---- COLUMNA DERECHA: INICIAR SESIÓN / CREAR CUENTA / RECUPERAR CONTRASEÑA ----
+    with col_form:
+        with st.container(border=True):
+            modo_acceso = st.session_state.get("modo_acceso", "login")
+            if modo_acceso not in ("login", "registro", "recuperar"):
+                modo_acceso = "login"
+                st.session_state["modo_acceso"] = "login"
+
+            t1, t2, t3 = st.columns(3, gap="small")
+            with t1:
+                if st.button(
+                    "🔐 Entrar",
+                    key="btn_auth_tab_login",
+                    type="primary" if modo_acceso == "login" else "secondary",
+                    use_container_width=True,
+                ):
                     st.session_state["modo_acceso"] = "login"
+                    st.rerun()
+            with t2:
+                if st.button(
+                    "📝 Crear Cuenta",
+                    key="btn_auth_tab_registro",
+                    type="primary" if modo_acceso == "registro" else "secondary",
+                    use_container_width=True,
+                ):
+                    st.session_state["modo_acceso"] = "registro"
+                    st.rerun()
+            with t3:
+                if st.button(
+                    "🔑 Recuperar",
+                    key="btn_auth_tab_recuperar",
+                    type="primary" if modo_acceso == "recuperar" else "secondary",
+                    use_container_width=True,
+                ):
+                    st.session_state["modo_acceso"] = "recuperar"
+                    st.rerun()
 
-                tab_c1, tab_c2 = st.columns(2, gap="small")
-                with tab_c1:
-                    if st.button(
-                        "🔐 Iniciar Sesión",
-                        key="btn_auth_tab_login",
-                        type="primary" if modo_acceso == "login" else "secondary",
-                        use_container_width=True,
-                    ):
-                        st.session_state["modo_acceso"] = "login"
+            cuentas = st.session_state.get("usuarios_registrados") or cargar_usuarios_locales()
+            st.session_state["usuarios_registrados"] = cuentas
+
+            # ---------------- PESTAÑA 1: INICIAR SESIÓN ----------------
+            if modo_acceso == "login":
+                st.markdown(
+                    '<div class="auth-form-title">Iniciar Sesión</div>'
+                    '<div class="auth-form-sub">Accede al monitoreo y control de tu instalación.</div>',
+                    unsafe_allow_html=True,
+                )
+                if st.session_state.get("login_aviso_ok"):
+                    st.success(st.session_state["login_aviso_ok"])
+
+                prefill_id = st.session_state.get("username_actual") or st.session_state.get("email_actual") or ""
+                usuario_in = st.text_input(
+                    "Usuario o correo electrónico",
+                    value=prefill_id,
+                    placeholder="Ej. MPerez o nombre@correo.com",
+                    key="inp_login_user",
+                )
+                clave_in = st.text_input(
+                    "Contraseña",
+                    value="",
+                    type="password",
+                    placeholder="Ingresa tu contraseña",
+                    key="inp_login_pass",
+                )
+
+                if st.button("Entrar al Panel", key="btn_login_submit", type="primary", use_container_width=True):
+                    ok_login, datos_u = verificar_credenciales(cuentas, usuario_in, clave_in)
+                    if ok_login and datos_u is not None:
+                        _activar_sesion_usuario(datos_u)
                         st.rerun()
-                with tab_c2:
-                    if st.button(
-                        "📝 Crear Cuenta",
-                        key="btn_auth_tab_registro",
-                        type="primary" if modo_acceso == "registro" else "secondary",
-                        use_container_width=True,
-                    ):
-                        st.session_state["modo_acceso"] = "registro"
-                        st.rerun()
+                    else:
+                        st.error("Usuario o contraseña incorrectos. Verifica tus datos o usa Recuperar.")
 
-                st.markdown("<div style='height:4px;'></div>", unsafe_allow_html=True)
-                cuentas = st.session_state.get("usuarios_registrados") or cargar_usuarios_locales()
-                st.session_state["usuarios_registrados"] = cuentas
+                if st.button("¿Olvidaste tu contraseña? Recupérala aquí", key="btn_go_recuperar", use_container_width=True):
+                    st.session_state["modo_acceso"] = "recuperar"
+                    st.session_state["login_aviso_ok"] = ""
+                    st.rerun()
 
-                if modo_acceso == "login":
-                    st.markdown("### Bienvenido de nuevo")
-                    st.caption("Accede al monitoreo en tiempo real y control de contactores de tu instalación.")
-                    correo_prefill = st.session_state.get("email_actual", "admin@guardianrd.com")
-                    clave_prefill = "guardian2026" if correo_prefill == "admin@guardianrd.com" else ""
+            # ---------------- PESTAÑA 2: CREAR CUENTA ----------------
+            elif modo_acceso == "registro":
+                st.markdown(
+                    '<div class="auth-form-title">Crear Cuenta Nueva</div>'
+                    '<div class="auth-form-sub">Tu usuario se genera automáticamente con tu nombre y primer apellido.</div>',
+                    unsafe_allow_html=True,
+                )
+                n1, n2 = st.columns(2, gap="small")
+                reg_nombres = n1.text_input(
+                    "Nombre(s)",
+                    placeholder="Ej. Manuel",
+                    key="inp_reg_nombres",
+                )
+                reg_apellidos = n2.text_input(
+                    "Apellido(s)",
+                    placeholder="Ej. Pérez",
+                    key="inp_reg_apellidos",
+                )
 
-                    with st.form("form_login"):
-                        usuario_in = st.text_input(
-                            "Usuario o correo electrónico",
-                            value=correo_prefill,
-                            placeholder="ejemplo@correo.com",
-                        )
-                        clave_in = st.text_input(
-                            "Contraseña",
-                            value=clave_prefill,
-                            type="password",
-                            placeholder="Ingresa tu contraseña",
-                        )
-                        submitted = st.form_submit_button(
-                            "Entrar al Panel",
-                            type="primary",
-                            use_container_width=True,
-                        )
-                        if submitted:
-                            ok_login, datos_u = verificar_credenciales(cuentas, usuario_in, clave_in)
-                            if ok_login and datos_u is not None:
-                                _activar_sesion_usuario(datos_u)
-                                st.rerun()
-                            else:
-                                st.error("Usuario o contraseña incorrectos. Verifica tus datos o crea una cuenta nueva.")
+                usuario_auto = generar_usuario_automatico(reg_nombres, reg_apellidos, cuentas)
+                u1, u2 = st.columns(2, gap="small")
+                u1.text_input(
+                    "Usuario asignado (automático)",
+                    value=usuario_auto,
+                    placeholder="Ej. MPerez",
+                    disabled=True,
+                    key="inp_reg_usuario_auto_preview",
+                )
+                reg_dist = u2.selectbox(
+                    "Distribuidora",
+                    options=list(TARIFAS_DISTRIBUIDORAS.keys()),
+                    index=0,
+                    key="inp_reg_dist",
+                )
 
-                    st.caption(
-                        "Cuenta demo precargada: `admin@guardianrd.com` · Clave: `guardian2026`. "
-                        "¿Nuevo aquí? Pulsa **📝 Crear Cuenta** arriba."
+                reg_email = st.text_input(
+                    "Correo electrónico",
+                    placeholder="nombre@correo.com",
+                    key="inp_reg_email",
+                )
+
+                p1, p2 = st.columns(2, gap="small")
+                reg_pass = p1.text_input(
+                    "Contraseña",
+                    type="password",
+                    placeholder="Mínimo 6 caracteres",
+                    key="inp_reg_pass",
+                )
+                reg_pass2 = p2.text_input(
+                    "Confirmar contraseña",
+                    type="password",
+                    placeholder="Repite tu contraseña",
+                    key="inp_reg_pass2",
+                )
+
+                if st.button("Crear Cuenta y Entrar", key="btn_reg_submit", type="primary", use_container_width=True):
+                    ok_reg, msg_reg, nuevo_u = registrar_nueva_cuenta(
+                        cuentas=cuentas,
+                        nombres=reg_nombres,
+                        apellidos=reg_apellidos,
+                        email=reg_email,
+                        password=reg_pass,
+                        confirm_password=reg_pass2,
+                        distribuidora=reg_dist,
                     )
+                    if ok_reg and nuevo_u is not None:
+                        st.session_state["usuarios_registrados"] = cuentas
+                        _activar_sesion_usuario(nuevo_u)
+                        st.rerun()
+                    else:
+                        st.error(msg_reg)
 
+            # ---------------- PESTAÑA 3: RECUPERAR CONTRASEÑA ----------------
+            else:
+                st.markdown(
+                    '<div class="auth-form-title">Recuperar Contraseña</div>'
+                    '<div class="auth-form-sub">Verifica tu usuario o correo para restablecer tu clave de acceso.</div>',
+                    unsafe_allow_html=True,
+                )
+
+                rec_email_obj = st.session_state.get("rec_email_objetivo", "")
+                rec_cod_gen = st.session_state.get("rec_codigo_generado", "")
+
+                if not rec_email_obj or not rec_cod_gen:
+                    rec_id_in = st.text_input(
+                        "Usuario o correo electrónico registrado",
+                        placeholder="Ej. MPerez o nombre@correo.com",
+                        key="inp_rec_id",
+                    )
+                    if st.button(
+                        "Solicitar Código de Verificación",
+                        key="btn_rec_solicitar",
+                        type="primary",
+                        use_container_width=True,
+                    ):
+                        correo_enc, datos_enc = buscar_cuenta_por_identificador(cuentas, rec_id_in)
+                        if correo_enc and datos_enc is not None:
+                            codigo_6 = f"{secrets.randbelow(900000) + 100000}"
+                            st.session_state["rec_email_objetivo"] = correo_enc
+                            st.session_state["rec_username_objetivo"] = datos_enc.get("username", correo_enc)
+                            st.session_state["rec_codigo_generado"] = codigo_6
+                            st.rerun()
+                        else:
+                            st.error("No encontramos una cuenta con ese usuario o correo electrónico.")
                 else:
-                    st.markdown("### Crear Cuenta Nueva")
-                    st.caption("Registra tu cuenta para vincular tu dispositivo Guardián Energético.")
-
-                    with st.form("form_registro"):
-                        reg_nombre = st.text_input(
-                            "Nombre completo",
-                            placeholder="Ej. Manuel Del Villar",
-                        )
-                        reg_email = st.text_input(
-                            "Correo electrónico",
-                            placeholder="nombre@correo.com",
-                        )
-                        p1, p2 = st.columns(2, gap="small")
-                        reg_pass = p1.text_input(
-                            "Contraseña",
-                            type="password",
-                            placeholder="Mínimo 6 caracteres",
-                        )
-                        reg_pass2 = p2.text_input(
-                            "Confirmar contraseña",
-                            type="password",
-                            placeholder="Repite tu contraseña",
-                        )
-                        d1, d2 = st.columns(2, gap="small")
-                        reg_device = d1.text_input(
-                            "ID del Dispositivo (ESP32)",
-                            value="ESP32_RD_001",
-                        )
-                        reg_dist = d2.selectbox(
-                            "Distribuidora",
-                            options=list(TARIFAS_DISTRIBUIDORAS.keys()),
-                            index=0,
-                        )
-
-                        reg_submit = st.form_submit_button(
-                            "Crear Cuenta y Entrar",
+                    rec_usr_lbl = st.session_state.get("rec_username_objetivo", rec_email_obj)
+                    st.info(
+                        f"Cuenta verificada: **{rec_usr_lbl}** (`{rec_email_obj}`). "
+                        f"Código temporal de verificación: **`{rec_cod_gen}`**"
+                    )
+                    cod_in = st.text_input(
+                        "Código de verificación (6 dígitos)",
+                        placeholder="Ingresa los 6 dígitos",
+                        key="inp_rec_codigo",
+                    )
+                    rp1, rp2 = st.columns(2, gap="small")
+                    rec_p1 = rp1.text_input(
+                        "Nueva contraseña",
+                        type="password",
+                        placeholder="Mínimo 6 caracteres",
+                        key="inp_rec_p1",
+                    )
+                    rec_p2 = rp2.text_input(
+                        "Confirmar contraseña",
+                        type="password",
+                        placeholder="Repite la nueva clave",
+                        key="inp_rec_p2",
+                    )
+                    rb1, rb2 = st.columns([1.6, 1.0], gap="small")
+                    with rb1:
+                        if st.button(
+                            "Restablecer Contraseña",
+                            key="btn_rec_confirmar",
                             type="primary",
                             use_container_width=True,
-                        )
-                        if reg_submit:
-                            ok_reg, msg_reg, nuevo_u = registrar_nueva_cuenta(
-                                cuentas=cuentas,
-                                nombre=reg_nombre,
-                                email=reg_email,
-                                password=reg_pass,
-                                confirm_password=reg_pass2,
-                                device_id=reg_device,
-                                distribuidora=reg_dist,
-                            )
-                            if ok_reg and nuevo_u is not None:
-                                st.session_state["usuarios_registrados"] = cuentas
-                                _activar_sesion_usuario(nuevo_u)
-                                st.rerun()
+                        ):
+                            if cod_in.strip() != rec_cod_gen:
+                                st.error("El código de verificación no coincide.")
                             else:
-                                st.error(msg_reg)
-
-                    st.caption("Tu cuenta se guarda localmente (`usuarios_guardian.json`) para volver a entrar cuando cierres sesión.")
+                                ok_rst, msg_rst = restablecer_contrasena_cuenta(
+                                    cuentas, rec_email_obj, rec_p1, rec_p2
+                                )
+                                if ok_rst:
+                                    st.session_state["usuarios_registrados"] = cuentas
+                                    st.session_state["username_actual"] = rec_usr_lbl
+                                    st.session_state["email_actual"] = rec_email_obj
+                                    st.session_state["login_aviso_ok"] = msg_rst
+                                    st.session_state["rec_email_objetivo"] = ""
+                                    st.session_state["rec_username_objetivo"] = ""
+                                    st.session_state["rec_codigo_generado"] = ""
+                                    st.session_state["modo_acceso"] = "login"
+                                    st.rerun()
+                                else:
+                                    st.error(msg_rst)
+                    with rb2:
+                        if st.button("Cancelar", key="btn_rec_cancelar", use_container_width=True):
+                            st.session_state["rec_email_objetivo"] = ""
+                            st.session_state["rec_username_objetivo"] = ""
+                            st.session_state["rec_codigo_generado"] = ""
+                            st.rerun()
 
 
 if not st.session_state["autenticado"]:
