@@ -759,6 +759,72 @@ CUSTOM_CSS = """
         color: #FFFFFF !important;
     }
 
+    /* Tarjeta compacta de usuario en la barra lateral */
+    .sidebar-user-pill {
+        background: rgba(15, 23, 42, 0.55);
+        border: 1px solid rgba(148, 163, 184, 0.24);
+        border-radius: 10px;
+        padding: 7px 10px;
+        margin-bottom: 10px;
+        font-size: 0.78rem;
+        line-height: 1.3;
+    }
+    .sidebar-user-name {
+        font-weight: 700;
+        color: #F8FAFC;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .sidebar-user-role {
+        color: #38BDF8;
+        font-size: 0.71rem;
+        font-weight: 600;
+    }
+
+    /* Filas de gestión de usuarios en Administrador */
+    .admin-user-head {
+        font-weight: 800;
+        color: #0F172A;
+        font-size: 0.94rem;
+    }
+    .admin-user-meta {
+        font-size: 0.80rem;
+        color: #475569;
+        margin-top: 2px;
+    }
+    .admin-pass-chip {
+        display: inline-block;
+        font-family: monospace;
+        font-size: 0.78rem;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 6px;
+        background: #F1F5F9;
+        color: #0F172A;
+        border: 1px solid #CBD5E1;
+    }
+    .perm-pill-on {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #DCFCE7;
+        color: #166534;
+        font-size: 0.73rem;
+        font-weight: 700;
+        margin-right: 4px;
+    }
+    .perm-pill-off {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #F1F5F9;
+        color: #64748B;
+        font-size: 0.73rem;
+        font-weight: 600;
+        margin-right: 4px;
+    }
+
     footer {visibility: hidden;}
 </style>
 """
@@ -2190,17 +2256,44 @@ def generar_pdf_historial(
     return buf.getvalue(), None
 
 
-# ==================== GESTIÓN DE CUENTAS (LOGIN, REGISTRO Y RECUPERACIÓN) ====================
-ARCHIVO_USUARIOS_LOCAL = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else ".",
-    "usuarios_guardian.json",
-)
+# ==================== GESTIÓN DE CUENTAS, PERMISOS E HISTORIAL DE SESIONES ====================
+_BASE_DIR_APP = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else "."
+ARCHIVO_USUARIOS_LOCAL = os.path.join(_BASE_DIR_APP, "usuarios_guardian.json")
+ARCHIVO_HISTORIAL_SESIONES = os.path.join(_BASE_DIR_APP, "historial_sesiones_guardian.json")
+ARCHIVO_PERMISOS_DEFECTO = os.path.join(_BASE_DIR_APP, "permisos_guardian.json")
+ADMIN_PRINCIPAL_EMAIL = "admin@guardianrd.com"
+
 EMAIL_REGEX = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 PARTICULAS_APELLIDO = {"de", "del", "la", "las", "los", "da", "do", "dos", "san", "santa"}
+
+DEFAULT_PERMISOS_NUEVO_USUARIO = {
+    "ver_configuracion": False,
+    "ver_administrador": False,
+    "ver_simulador": True,
+    "ver_circuitos": True,
+}
 
 
 def _hash_password(password: str, salt: str = "GE_RD_v2_2026") -> str:
     return hashlib.sha256(f"{salt}:{password}".encode("utf-8")).hexdigest()
+
+
+def _ofuscar_password(password: str) -> str:
+    """Almacena una referencia local codificada para visualización en el panel de Administrador."""
+    try:
+        return base64.b64encode(password.encode("utf-8")).decode("ascii")
+    except Exception:
+        return ""
+
+
+def _revelar_password(datos_usuario: dict) -> str:
+    enc = str(datos_usuario.get("password_enc") or "")
+    if not enc:
+        return "(no disponible)"
+    try:
+        return base64.b64decode(enc.encode("ascii")).decode("utf-8")
+    except Exception:
+        return "(no disponible)"
 
 
 def _normalizar_texto_usuario(texto: str) -> str:
@@ -2223,7 +2316,6 @@ def generar_usuario_automatico(
     palabras_nom = _normalizar_texto_usuario(nombres).split()
     palabras_ape = _normalizar_texto_usuario(apellidos).split()
 
-    # Respaldo si el usuario escribe nombre y apellido juntos en el primer campo
     if not palabras_ape and len(palabras_nom) >= 2:
         palabras_ape = palabras_nom[1:]
         palabras_nom = [palabras_nom[0]]
@@ -2233,7 +2325,6 @@ def generar_usuario_automatico(
 
     inicial_nombre = palabras_nom[0][0].upper()
 
-    # Extraer primer apellido (agrupando partículas compuestas iniciales si existen)
     partes_primer_ape: list[str] = []
     for p in palabras_ape:
         partes_primer_ape.append(p.capitalize())
@@ -2259,15 +2350,72 @@ def generar_usuario_automatico(
     return f"{base_user}{sufijo}"
 
 
+def normalizar_permisos_usuario(
+    permisos: dict | None,
+    es_admin_principal: bool = False,
+    base_defecto: dict | None = None,
+) -> dict:
+    """Garantiza todas las claves de permisos y protege al administrador principal."""
+    plantilla = dict(base_defecto or DEFAULT_PERMISOS_NUEVO_USUARIO)
+    if es_admin_principal:
+        plantilla = {
+            "ver_configuracion": True,
+            "ver_administrador": True,
+            "ver_simulador": True,
+            "ver_circuitos": True,
+        }
+    if isinstance(permisos, dict):
+        for k in ("ver_configuracion", "ver_administrador", "ver_simulador", "ver_circuitos"):
+            if k in permisos:
+                plantilla[k] = bool(permisos[k])
+    if es_admin_principal:
+        plantilla["ver_administrador"] = True
+    return plantilla
+
+
+def cargar_permisos_defecto(ruta_archivo: str = ARCHIVO_PERMISOS_DEFECTO) -> dict:
+    perms = dict(DEFAULT_PERMISOS_NUEVO_USUARIO)
+    try:
+        if os.path.isfile(ruta_archivo):
+            with open(ruta_archivo, "r", encoding="utf-8") as f_p:
+                data = json.load(f_p)
+            if isinstance(data, dict):
+                for k in perms:
+                    if k in data:
+                        perms[k] = bool(data[k])
+    except Exception:
+        pass
+    return perms
+
+
+def guardar_permisos_defecto(perms: dict, ruta_archivo: str = ARCHIVO_PERMISOS_DEFECTO) -> bool:
+    try:
+        with open(ruta_archivo, "w", encoding="utf-8") as f_p:
+            json.dump(perms, f_p, ensure_ascii=False, indent=2)
+        return True
+    except Exception:
+        return False
+
+
 def _cuentas_por_defecto() -> dict:
     return {
-        "admin@guardianrd.com": {
+        ADMIN_PRINCIPAL_EMAIL: {
             "nombre": "Propietario Demo",
+            "nombres": "Propietario",
+            "apellidos": "Demo",
             "username": "Admin",
-            "email": "admin@guardianrd.com",
+            "email": ADMIN_PRINCIPAL_EMAIL,
             "password_hash": _hash_password("guardian2026"),
+            "password_enc": _ofuscar_password("guardian2026"),
             "device_id": "ESP32_RD_001",
             "distribuidora": "Edesur",
+            "rol": "Administrador",
+            "permisos": {
+                "ver_configuracion": True,
+                "ver_administrador": True,
+                "ver_simulador": True,
+                "ver_circuitos": True,
+            },
             "creado_en": "2026-01-01T00:00:00-04:00",
         }
     }
@@ -2275,6 +2423,7 @@ def _cuentas_por_defecto() -> dict:
 
 def cargar_usuarios_locales(ruta_archivo: str = ARCHIVO_USUARIOS_LOCAL) -> dict:
     cuentas = _cuentas_por_defecto()
+    perm_def = cargar_permisos_defecto()
     try:
         if os.path.isfile(ruta_archivo):
             with open(ruta_archivo, "r", encoding="utf-8") as f_u:
@@ -2283,8 +2432,21 @@ def cargar_usuarios_locales(ruta_archivo: str = ARCHIVO_USUARIOS_LOCAL) -> dict:
                 for correo, datos in guardados.items():
                     if isinstance(datos, dict) and datos.get("password_hash"):
                         correo_norm = str(correo).strip().lower()
+                        es_admin_p = (correo_norm == ADMIN_PRINCIPAL_EMAIL)
                         if not datos.get("username"):
-                            datos["username"] = generar_usuario_automatico(datos.get("nombre", ""), "") or correo_norm.split("@")[0]
+                            datos["username"] = (
+                                generar_usuario_automatico(datos.get("nombre", ""), "")
+                                or correo_norm.split("@")[0]
+                            )
+                        if es_admin_p and not datos.get("password_enc") and datos.get("password_hash") == _hash_password("guardian2026"):
+                            datos["password_enc"] = _ofuscar_password("guardian2026")
+                        datos["email"] = correo_norm
+                        datos["permisos"] = normalizar_permisos_usuario(
+                            datos.get("permisos"),
+                            es_admin_principal=es_admin_p,
+                            base_defecto=perm_def,
+                        )
+                        datos["rol"] = "Administrador" if datos["permisos"]["ver_administrador"] else "Usuario"
                         cuentas[correo_norm] = datos
     except Exception:
         pass
@@ -2298,6 +2460,56 @@ def guardar_usuarios_locales(cuentas: dict, ruta_archivo: str = ARCHIVO_USUARIOS
         return True
     except Exception:
         return False
+
+
+def cargar_historial_sesiones(ruta_archivo: str = ARCHIVO_HISTORIAL_SESIONES) -> list[dict]:
+    try:
+        if os.path.isfile(ruta_archivo):
+            with open(ruta_archivo, "r", encoding="utf-8") as f_h:
+                datos = json.load(f_h)
+            if isinstance(datos, list):
+                return [d for d in datos if isinstance(d, dict)]
+    except Exception:
+        pass
+    return []
+
+
+def guardar_historial_sesiones(historial: list[dict], ruta_archivo: str = ARCHIVO_HISTORIAL_SESIONES) -> bool:
+    try:
+        with open(ruta_archivo, "w", encoding="utf-8") as f_h:
+            json.dump(historial[:500], f_h, ensure_ascii=False, indent=2)
+        return True
+    except Exception:
+        return False
+
+
+def registrar_evento_sesion(
+    historial: list[dict],
+    evento: str,
+    usuario: str,
+    nombre: str,
+    correo: str,
+    detalle: str,
+    rol: str = "Usuario",
+    ruta_archivo: str = ARCHIVO_HISTORIAL_SESIONES,
+) -> list[dict]:
+    """Inserta un evento al inicio del historial de sesiones (hora RD UTC-4) y lo persiste."""
+    ahora = ahora_rd()
+    registro = {
+        "fecha_hora": ahora.strftime("%d/%m/%Y %H:%M:%S"),
+        "timestamp_iso": ahora.isoformat(),
+        "usuario": str(usuario or "—"),
+        "nombre": str(nombre or "—"),
+        "correo": str(correo or "—"),
+        "rol": str(rol or "Usuario"),
+        "evento": str(evento),
+        "detalle": str(detalle),
+    }
+    historial.insert(0, registro)
+    if len(historial) > 500:
+        del historial[500:]
+    guardar_historial_sesiones(historial, ruta_archivo=ruta_archivo)
+    return historial
 
 
 def buscar_cuenta_por_identificador(cuentas: dict, identificador: str) -> tuple[str | None, dict | None]:
@@ -2325,6 +2537,7 @@ def registrar_nueva_cuenta(
     confirm_password: str,
     distribuidora: str = "Edesur",
     ruta_archivo: str = ARCHIVO_USUARIOS_LOCAL,
+    permisos_iniciales: dict | None = None,
 ) -> tuple[bool, str, dict | None]:
     nombres_limpios = nombres.strip()
     apellidos_limpios = apellidos.strip()
@@ -2347,6 +2560,9 @@ def registrar_nueva_cuenta(
     if password != confirm_password:
         return False, "Las contraseñas no coinciden.", None
 
+    perm_base = permisos_iniciales if isinstance(permisos_iniciales, dict) else cargar_permisos_defecto()
+    perm_norm = normalizar_permisos_usuario(perm_base, es_admin_principal=False)
+
     nuevo_usuario = {
         "nombre": f"{nombres_limpios} {apellidos_limpios}".strip(),
         "nombres": nombres_limpios,
@@ -2354,8 +2570,11 @@ def registrar_nueva_cuenta(
         "username": username_gen,
         "email": email_limpio,
         "password_hash": _hash_password(password),
+        "password_enc": _ofuscar_password(password),
         "device_id": "ESP32_RD_001",
         "distribuidora": distribuidora if distribuidora in TARIFAS_DISTRIBUIDORAS else "Edesur",
+        "rol": "Administrador" if perm_norm["ver_administrador"] else "Usuario",
+        "permisos": perm_norm,
         "creado_en": ahora_rd().isoformat(),
     }
     cuentas[email_limpio] = nuevo_usuario
@@ -2389,9 +2608,177 @@ def restablecer_contrasena_cuenta(
     if nueva_password != confirmar_password:
         return False, "Las contraseñas no coinciden."
     cuentas[clave_correo]["password_hash"] = _hash_password(nueva_password)
+    cuentas[clave_correo]["password_enc"] = _ofuscar_password(nueva_password)
     cuentas[clave_correo]["actualizado_en"] = ahora_rd().isoformat()
     guardar_usuarios_locales(cuentas, ruta_archivo=ruta_archivo)
     return True, "Contraseña actualizada correctamente. Ya puedes iniciar sesión."
+
+
+def editar_usuario_admin(
+    cuentas: dict,
+    correo_original: str,
+    nuevo_username: str,
+    nuevo_nombre: str,
+    nuevo_correo: str,
+    nueva_distribuidora: str,
+    nuevo_device_id: str,
+    ruta_archivo: str = ARCHIVO_USUARIOS_LOCAL,
+) -> tuple[bool, str, str]:
+    """Edita los datos de un usuario desde el panel de Administrador validando unicidad."""
+    clave_orig = correo_original.strip().lower()
+    if clave_orig not in cuentas:
+        return False, "El usuario seleccionado no existe.", clave_orig
+
+    usr_limpio = re.sub(r"\s+", "", nuevo_username.strip())
+    nom_limpio = nuevo_nombre.strip()
+    cor_limpio = nuevo_correo.strip().lower()
+    dev_limpio = nuevo_device_id.strip() or "ESP32_RD_001"
+
+    if len(usr_limpio) < 2:
+        return False, "El campo Usuario debe tener al menos 2 caracteres.", clave_orig
+    if len(nom_limpio) < 2:
+        return False, "El campo Nombre debe tener al menos 2 caracteres.", clave_orig
+    if not EMAIL_REGEX.match(cor_limpio):
+        return False, "Ingresa un correo electrónico válido.", clave_orig
+    if clave_orig == ADMIN_PRINCIPAL_EMAIL and cor_limpio != ADMIN_PRINCIPAL_EMAIL:
+        return False, "No se permite cambiar el correo de la cuenta de Administrador principal.", clave_orig
+    if cor_limpio != clave_orig and cor_limpio in cuentas:
+        return False, "Ya existe otra cuenta con ese correo electrónico.", clave_orig
+
+    for c_otro, d_otro in cuentas.items():
+        if c_otro != clave_orig and str(d_otro.get("username", "")).strip().lower() == usr_limpio.lower():
+            return False, f"El usuario '{usr_limpio}' ya está en uso por otra cuenta.", clave_orig
+
+    datos = dict(cuentas[clave_orig])
+    datos["username"] = usr_limpio
+    datos["nombre"] = nom_limpio
+    datos["email"] = cor_limpio
+    datos["distribuidora"] = nueva_distribuidora if nueva_distribuidora in TARIFAS_DISTRIBUIDORAS else "Edesur"
+    datos["device_id"] = dev_limpio
+    datos["actualizado_en"] = ahora_rd().isoformat()
+
+    if cor_limpio != clave_orig:
+        del cuentas[clave_orig]
+    cuentas[cor_limpio] = datos
+    guardar_usuarios_locales(cuentas, ruta_archivo=ruta_archivo)
+    return True, f"Datos de {usr_limpio} actualizados correctamente.", cor_limpio
+
+
+def actualizar_permisos_usuario_admin(
+    cuentas: dict,
+    correo_objetivo: str,
+    nuevos_permisos: dict,
+    ruta_archivo: str = ARCHIVO_USUARIOS_LOCAL,
+) -> tuple[bool, str]:
+    """Actualiza los permisos de visibilidad de botones para un usuario, protegiendo al último administrador."""
+    clave = correo_objetivo.strip().lower()
+    if clave not in cuentas:
+        return False, "Cuenta no encontrada."
+
+    es_admin_p = (clave == ADMIN_PRINCIPAL_EMAIL)
+    perm_norm = normalizar_permisos_usuario(nuevos_permisos, es_admin_principal=es_admin_p)
+
+    # Verificar que no se elimine el acceso de administrador al último admin existente
+    if not perm_norm["ver_administrador"]:
+        otros_admins = [
+            c for c, d in cuentas.items()
+            if c != clave and normalizar_permisos_usuario(d.get("permisos"), c == ADMIN_PRINCIPAL_EMAIL)["ver_administrador"]
+        ]
+        if not otros_admins:
+            return False, "Debe existir al menos un usuario con permiso de Administrador."
+
+    cuentas[clave]["permisos"] = perm_norm
+    cuentas[clave]["rol"] = "Administrador" if perm_norm["ver_administrador"] else "Usuario"
+    cuentas[clave]["actualizado_en"] = ahora_rd().isoformat()
+    guardar_usuarios_locales(cuentas, ruta_archivo=ruta_archivo)
+    return True, "Permisos actualizados correctamente."
+
+
+def eliminar_usuario_admin(
+    cuentas: dict,
+    correo_objetivo: str,
+    correo_sesion_actual: str,
+    ruta_archivo: str = ARCHIVO_USUARIOS_LOCAL,
+) -> tuple[bool, str]:
+    clave = correo_objetivo.strip().lower()
+    if clave not in cuentas:
+        return False, "El usuario no existe."
+    if clave == ADMIN_PRINCIPAL_EMAIL:
+        return False, "No se puede eliminar la cuenta de Administrador principal."
+    if clave == correo_sesion_actual.strip().lower():
+        return False, "No puedes eliminar la cuenta con la que tienes sesión abierta."
+    del cuentas[clave]
+    guardar_usuarios_locales(cuentas, ruta_archivo=ruta_archivo)
+    return True, "Usuario eliminado correctamente."
+
+
+def obtener_permisos_usuario_actual() -> dict:
+    """Devuelve los permisos vigentes del usuario autenticado en la sesión actual."""
+    cuentas = st.session_state.get("usuarios_registrados") or cargar_usuarios_locales()
+    correo_act = str(st.session_state.get("email_actual", "")).strip().lower()
+    usr_act = str(st.session_state.get("username_actual", "")).strip()
+    clave, datos = buscar_cuenta_por_identificador(cuentas, correo_act or usr_act)
+    if datos is None:
+        return dict(DEFAULT_PERMISOS_NUEVO_USUARIO)
+    return normalizar_permisos_usuario(datos.get("permisos"), es_admin_principal=(clave == ADMIN_PRINCIPAL_EMAIL))
+
+
+def generar_excel_historial_sesiones(df_ses: pd.DataFrame) -> tuple[bytes | None, str | None]:
+    """Exporta el historial de sesiones a un archivo Excel (.xlsx) con formato profesional."""
+    try:
+        from openpyxl import Workbook
+        from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+        from openpyxl.utils import get_column_letter
+    except ImportError:
+        return None, "Falta la librería `openpyxl`. Instálala con: `pip install openpyxl`"
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Historial de Sesiones"
+
+    fill_navy = PatternFill("solid", fgColor="0F172A")
+    fill_hdr  = PatternFill("solid", fgColor="1E3A8A")
+    fill_zeb  = PatternFill("solid", fgColor="F8FAFC")
+    font_tit  = Font(name="Calibri", size=13, bold=True, color="FFFFFF")
+    font_hdr  = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    font_reg  = Font(name="Calibri", size=10, color="1E293B")
+    thin      = Side(style="thin", color="CBD5E1")
+    border_c  = Border(left=thin, right=thin, top=thin, bottom=thin)
+
+    n_cols = max(1, len(df_ses.columns))
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=n_cols)
+    ws["A1"] = f"GUARDIÁN ENERGÉTICO RD — HISTORIAL DE SESIONES (Generado {ahora_rd().strftime('%d/%m/%Y %H:%M RD')})"
+    ws["A1"].font = font_tit
+    ws["A1"].fill = fill_navy
+    ws["A1"].alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[1].height = 28
+
+    for c_i, col_n in enumerate(df_ses.columns, 1):
+        cell = ws.cell(row=2, column=c_i, value=str(col_n))
+        cell.font = font_hdr
+        cell.fill = fill_hdr
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+        cell.border = border_c
+    ws.row_dimensions[2].height = 22
+
+    for r_i, (_, row_s) in enumerate(df_ses.iterrows(), start=3):
+        for c_i, col_n in enumerate(df_ses.columns, 1):
+            cell = ws.cell(row=r_i, column=c_i, value=str(row_s[col_n]))
+            cell.font = font_reg
+            cell.border = border_c
+            if r_i % 2 == 1:
+                cell.fill = fill_zeb
+            cell.alignment = Alignment(horizontal="center" if c_i in (1, 2, 5) else "left", vertical="center")
+        ws.row_dimensions[r_i].height = 19
+
+    ws.freeze_panes = "A3"
+    anchos = [22, 16, 24, 26, 15, 22, 42]
+    for c_i, w_v in enumerate(anchos[:n_cols], 1):
+        ws.column_dimensions[get_column_letter(c_i)].width = w_v
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue(), None
 
 
 # ==================== INICIALIZACIÓN DE ESTADO DE SESIÓN ====================
@@ -2407,6 +2794,10 @@ def inicializar_estado() -> None:
         "rec_username_objetivo": "",
         "rec_codigo_generado": "",
         "usuarios_registrados": cargar_usuarios_locales(),
+        "historial_sesiones": cargar_historial_sesiones(),
+        "permisos_defecto_nuevos": cargar_permisos_defecto(),
+        "admin_editar_correo": "",
+        "admin_pass_correo": "",
         "vista_actual": "panel",
         "origen_datos": "Simulador interactivo (sin hardware)",
         "device_id": "ESP32_RD_001",
@@ -2601,11 +2992,35 @@ def renderizar_login() -> None:
                 )
 
                 if st.button("Entrar al Panel", key="btn_login_submit", type="primary", use_container_width=True):
+                    hist_ses = st.session_state.get("historial_sesiones")
+                    if hist_ses is None:
+                        hist_ses = cargar_historial_sesiones()
                     ok_login, datos_u = verificar_credenciales(cuentas, usuario_in, clave_in)
                     if ok_login and datos_u is not None:
+                        registrar_evento_sesion(
+                            hist_ses,
+                            evento="Inicio de sesión",
+                            usuario=datos_u.get("username", ""),
+                            nombre=datos_u.get("nombre", ""),
+                            correo=datos_u.get("email", ""),
+                            detalle="Acceso exitoso al sistema.",
+                            rol=datos_u.get("rol", "Usuario"),
+                        )
+                        st.session_state["historial_sesiones"] = hist_ses
                         _activar_sesion_usuario(datos_u)
                         st.rerun()
                     else:
+                        _, datos_intento = buscar_cuenta_por_identificador(cuentas, usuario_in)
+                        registrar_evento_sesion(
+                            hist_ses,
+                            evento="Intento fallido",
+                            usuario=datos_intento.get("username", usuario_in.strip() or "Desconocido") if datos_intento else (usuario_in.strip() or "Desconocido"),
+                            nombre=datos_intento.get("nombre", "—") if datos_intento else "—",
+                            correo=datos_intento.get("email", "—") if datos_intento else "—",
+                            detalle="Credenciales incorrectas en pantalla de acceso.",
+                            rol=datos_intento.get("rol", "—") if datos_intento else "—",
+                        )
+                        st.session_state["historial_sesiones"] = hist_ses
                         st.error("Usuario o contraseña incorrectos. Verifica tus datos o usa Recuperar.")
 
                 if st.button("¿Olvidaste tu contraseña? Recupérala aquí", key="btn_go_recuperar", use_container_width=True):
@@ -2669,6 +3084,7 @@ def renderizar_login() -> None:
                 )
 
                 if st.button("Crear Cuenta y Entrar", key="btn_reg_submit", type="primary", use_container_width=True):
+                    perm_def_act = st.session_state.get("permisos_defecto_nuevos") or cargar_permisos_defecto()
                     ok_reg, msg_reg, nuevo_u = registrar_nueva_cuenta(
                         cuentas=cuentas,
                         nombres=reg_nombres,
@@ -2677,9 +3093,23 @@ def renderizar_login() -> None:
                         password=reg_pass,
                         confirm_password=reg_pass2,
                         distribuidora=reg_dist,
+                        permisos_iniciales=perm_def_act,
                     )
                     if ok_reg and nuevo_u is not None:
                         st.session_state["usuarios_registrados"] = cuentas
+                        hist_ses = st.session_state.get("historial_sesiones")
+                        if hist_ses is None:
+                            hist_ses = cargar_historial_sesiones()
+                        registrar_evento_sesion(
+                            hist_ses,
+                            evento="Cuenta creada",
+                            usuario=nuevo_u.get("username", ""),
+                            nombre=nuevo_u.get("nombre", ""),
+                            correo=nuevo_u.get("email", ""),
+                            detalle=f"Registro de nueva cuenta ({reg_dist}) e inicio de sesión automático.",
+                            rol=nuevo_u.get("rol", "Usuario"),
+                        )
+                        st.session_state["historial_sesiones"] = hist_ses
                         _activar_sesion_usuario(nuevo_u)
                         st.rerun()
                     else:
@@ -2759,6 +3189,20 @@ def renderizar_login() -> None:
                                     cuentas, rec_email_obj, rec_p1, rec_p2
                                 )
                                 if ok_rst:
+                                    hist_ses = st.session_state.get("historial_sesiones")
+                                    if hist_ses is None:
+                                        hist_ses = cargar_historial_sesiones()
+                                    u_rec = cuentas.get(rec_email_obj, {})
+                                    registrar_evento_sesion(
+                                        hist_ses,
+                                        evento="Recuperación clave",
+                                        usuario=rec_usr_lbl,
+                                        nombre=u_rec.get("nombre", "—"),
+                                        correo=rec_email_obj,
+                                        detalle="Contraseña restablecida mediante código de verificación.",
+                                        rol=u_rec.get("rol", "Usuario"),
+                                    )
+                                    st.session_state["historial_sesiones"] = hist_ses
                                     st.session_state["usuarios_registrados"] = cuentas
                                     st.session_state["username_actual"] = rec_usr_lbl
                                     st.session_state["email_actual"] = rec_email_obj
@@ -2783,24 +3227,52 @@ if not st.session_state["autenticado"]:
     st.stop()
 
 
-# ==================== BARRA LATERAL (LOGO + NAVEGACIÓN + CIERRE DE SESIÓN) ====================
+# ==================== BARRA LATERAL (LOGO + NAVEGACIÓN + PERMISOS + CIERRE DE SESIÓN) ====================
+permisos_actuales = obtener_permisos_usuario_actual()
+rol_actual_txt = "Administrador" if permisos_actuales.get("ver_administrador") else "Usuario"
+
 with st.sidebar:
     st.markdown(obtener_logo_svg(modo_oscuro=True), unsafe_allow_html=True)
 
+    usr_badge_lbl = st.session_state.get("username_actual") or st.session_state.get("usuario_actual", "Usuario")
     st.markdown(
-        "<div style='font-size:0.74rem; font-weight:700; color:#94A3B8; margin-top:4px; margin-bottom:6px;'>NAVEGACIÓN</div>",
+        limpiar_html(
+            f"""
+            <div class="sidebar-user-pill">
+                <div class="sidebar-user-name">👤 {usr_badge_lbl}</div>
+                <div class="sidebar-user-role">{rol_actual_txt}</div>
+            </div>
+            """
+        ),
+        unsafe_allow_html=True,
+    )
+
+    st.markdown(
+        "<div style='font-size:0.74rem; font-weight:700; color:#94A3B8; margin-top:2px; margin-bottom:6px;'>NAVEGACIÓN</div>",
         unsafe_allow_html=True,
     )
 
     nav_items = [
         ("panel", "📊  Panel Principal"),
         ("historial", "📈  Historial y Hábitos de Consumo"),
-        ("circuitos", "🎛️  Control de Circuitos"),
+    ]
+    if permisos_actuales.get("ver_circuitos", True):
+        nav_items.append(("circuitos", "🎛️  Control de Circuitos"))
+    nav_items.extend([
         ("calidad", "⚡  Red Eléctrica"),
         ("tarifas", "📋  Tabla de Referencia de Tarifas"),
-        ("simulador", "🧪  Simulador"),
-        ("configuracion", "⚙️  Configuración"),
-    ]
+    ])
+    if permisos_actuales.get("ver_simulador", True):
+        nav_items.append(("simulador", "🧪  Simulador"))
+    if permisos_actuales.get("ver_configuracion", False):
+        nav_items.append(("configuracion", "⚙️  Configuración"))
+    if permisos_actuales.get("ver_administrador", False):
+        nav_items.append(("administrador", "🛡️  Administrador"))
+
+    vistas_permitidas = {k for k, _ in nav_items}
+    if st.session_state["vista_actual"] not in vistas_permitidas:
+        st.session_state["vista_actual"] = "panel"
+
     for key_vista, etiqueta in nav_items:
         tipo_btn = "primary" if st.session_state["vista_actual"] == key_vista else "secondary"
         if st.button(etiqueta, key=f"nav_{key_vista}", type=tipo_btn, use_container_width=True):
@@ -2823,8 +3295,23 @@ with st.sidebar:
 
     st.markdown("<hr style='margin:12px 0; border-color:rgba(148,163,184,0.22);'>", unsafe_allow_html=True)
     if st.button("🚪  Cerrar Sesión", key="btn_logout", use_container_width=True):
+        hist_ses = st.session_state.get("historial_sesiones")
+        if hist_ses is None:
+            hist_ses = cargar_historial_sesiones()
+        registrar_evento_sesion(
+            hist_ses,
+            evento="Cierre de sesión",
+            usuario=st.session_state.get("username_actual") or st.session_state.get("usuario_actual", ""),
+            nombre=st.session_state.get("usuario_actual", ""),
+            correo=st.session_state.get("email_actual", ""),
+            detalle="Sesión cerrada manualmente por el usuario.",
+            rol=rol_actual_txt,
+        )
+        st.session_state["historial_sesiones"] = hist_ses
         st.session_state["autenticado"] = False
         st.session_state["modo_acceso"] = "login"
+        st.session_state["admin_editar_correo"] = ""
+        st.session_state["admin_pass_correo"] = ""
         st.rerun()
 
     st.caption("Estimación tarifaria referencial sujeta al pliego vigente de la EDE.")
@@ -4342,8 +4829,9 @@ def vista_tabla_tarifas() -> None:
         st.markdown(generar_html_tabla_tarifas(cfg_tarifa, kwh_ede), unsafe_allow_html=True)
 
         st.markdown("<div style='height:12px;'></div>", unsafe_allow_html=True)
-        bc1, bc2, bc3, bc4 = st.columns(4)
-        for col_b, dist_btn in [(bc1, "Edesur"), (bc2, "Edeeste"), (bc3, "Edenorte")]:
+        puede_cfg_t = permisos_actuales.get("ver_configuracion", False)
+        cols_dist_t = st.columns(4 if puede_cfg_t else 3)
+        for col_b, dist_btn in zip(cols_dist_t[:3], ("Edesur", "Edeeste", "Edenorte")):
             es_act = (dist_act == dist_btn)
             lbl = f"✓ {dist_btn} (Activa)" if es_act else f"Aplicar {dist_btn}"
             if col_b.button(
@@ -4361,7 +4849,7 @@ def vista_tabla_tarifas() -> None:
                     "tarifa_alta_rd": vals["tarifa_alta_rd"],
                 })
                 st.rerun()
-        if bc4.button("⚙️ Editar Tramos", key="btn_ir_cfg_tarifa", use_container_width=True):
+        if puede_cfg_t and cols_dist_t[3].button("⚙️ Editar Tramos", key="btn_ir_cfg_tarifa", use_container_width=True):
             st.session_state["vista_actual"] = "configuracion"
             st.rerun()
 
@@ -4826,23 +5314,536 @@ def vista_configuracion() -> None:
                     st.success("Solicitud de rearme enviada al dispositivo.")
 
 
+# ==================== VISTA 5: ADMINISTRADOR (SESIONES, USUARIOS Y PERMISOS) ====================
+def vista_administrador() -> None:
+    if not permisos_actuales.get("ver_administrador", False):
+        st.error("No tienes permisos para acceder al panel de Administrador.")
+        return
+
+    renderizar_banner_estado()
+    st.subheader("🛡️ Panel de Administrador")
+
+    cuentas = st.session_state.get("usuarios_registrados") or cargar_usuarios_locales()
+    st.session_state["usuarios_registrados"] = cuentas
+    hist_ses = st.session_state.get("historial_sesiones")
+    if hist_ses is None:
+        hist_ses = cargar_historial_sesiones()
+        st.session_state["historial_sesiones"] = hist_ses
+
+    correo_activo = str(st.session_state.get("email_actual", "")).strip().lower()
+    usr_activo_lbl = st.session_state.get("username_actual") or st.session_state.get("usuario_actual", "Admin")
+
+    total_usuarios = len(cuentas)
+    total_admins = sum(
+        1 for c, d in cuentas.items()
+        if normalizar_permisos_usuario(d.get("permisos"), c == ADMIN_PRINCIPAL_EMAIL)["ver_administrador"]
+    )
+    total_logins = sum(1 for h in hist_ses if h.get("evento") == "Inicio de sesión")
+    ultimo_acc = hist_ses[0]["fecha_hora"] if hist_ses else "Sin registros aún"
+
+    st.markdown(
+        limpiar_html(
+            f"""
+            <div class="grid-kpi-4">
+              <div class="grid-tile">
+                <div class="grid-tile-label">Usuarios Registrados</div>
+                <div class="grid-tile-val">{total_usuarios}</div>
+                <div class="grid-tile-sub">{total_admins} con rol Administrador</div>
+              </div>
+              <div class="grid-tile">
+                <div class="grid-tile-label">Inicios de Sesión</div>
+                <div class="grid-tile-val">{total_logins}</div>
+                <div class="grid-tile-sub">Total eventos: {len(hist_ses)}</div>
+              </div>
+              <div class="grid-tile">
+                <div class="grid-tile-label">Sesión Actual</div>
+                <div class="grid-tile-val">{usr_activo_lbl}</div>
+                <div class="grid-tile-sub">{correo_activo or "Local"}</div>
+              </div>
+              <div class="grid-tile">
+                <div class="grid-tile-label">Última Actividad</div>
+                <div class="grid-tile-val" style="font-size:1.02rem; margin-top:8px;">{ultimo_acc}</div>
+                <div class="grid-tile-sub">Hora República Dominicana</div>
+              </div>
+            </div>
+            """
+        ),
+        unsafe_allow_html=True,
+    )
+
+    tab_hist, tab_usrs, tab_perms = st.tabs([
+        "🕒 Historial de Sesión",
+        "👥 Usuarios Registrados",
+        "🔐 Permisos y Visibilidad",
+    ])
+
+    # ==================== TAB 1: HISTORIAL DE SESIÓN ====================
+    with tab_hist:
+        with st.container(border=True):
+            st.markdown('<h4 class="card-title-center">Historial de Inicios de Sesión y Actividad</h4>', unsafe_allow_html=True)
+
+            if not hist_ses:
+                st.info("Aún no hay eventos registrados en el historial de sesiones.")
+            else:
+                df_h = pd.DataFrame(hist_ses)
+                f1, f2 = st.columns(2, gap="small")
+                usrs_disp = ["Todos"] + sorted({str(x) for x in df_h["usuario"].dropna().unique() if str(x)})
+                evts_disp = ["Todos"] + sorted({str(x) for x in df_h["evento"].dropna().unique() if str(x)})
+                sel_u_h = f1.selectbox("Filtrar por usuario", usrs_disp, key="adm_filt_ses_usr")
+                sel_e_h = f2.selectbox("Filtrar por evento", evts_disp, key="adm_filt_ses_evt")
+
+                df_hf = df_h.copy()
+                if sel_u_h != "Todos":
+                    df_hf = df_hf[df_hf["usuario"] == sel_u_h]
+                if sel_e_h != "Todos":
+                    df_hf = df_hf[df_hf["evento"] == sel_e_h]
+
+                cols_vista = [c for c in ["fecha_hora", "usuario", "nombre", "correo", "rol", "evento", "detalle"] if c in df_hf.columns]
+                df_show_h = df_hf[cols_vista].rename(columns={
+                    "fecha_hora": "Fecha y Hora (RD)",
+                    "usuario": "Usuario",
+                    "nombre": "Nombre",
+                    "correo": "Correo",
+                    "rol": "Rol",
+                    "evento": "Evento",
+                    "detalle": "Detalle",
+                })
+                st.dataframe(df_show_h, use_container_width=True, hide_index=True)
+
+                b_exp, b_clr = st.columns([1.4, 1.0], gap="small")
+                with b_exp:
+                    xlsx_ses, err_ses = generar_excel_historial_sesiones(df_show_h)
+                    if xlsx_ses is not None:
+                        st.download_button(
+                            "📊 Descargar Historial de Sesiones (Excel .xlsx)",
+                            data=xlsx_ses,
+                            file_name="historial_sesiones_guardian.xlsx",
+                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                            use_container_width=True,
+                        )
+                    else:
+                        st.warning(err_ses)
+                with b_clr:
+                    confirm_clr = st.checkbox("Confirmar limpieza de historial", key="adm_chk_clr_hist")
+                    if st.button(
+                        "🧹 Limpiar Historial",
+                        key="adm_btn_clr_hist",
+                        disabled=not confirm_clr,
+                        use_container_width=True,
+                    ):
+                        hist_ses.clear()
+                        guardar_historial_sesiones(hist_ses)
+                        st.session_state["historial_sesiones"] = hist_ses
+                        st.success("Historial de sesiones limpiado.")
+                        st.rerun()
+
+    # ==================== TAB 2: USUARIOS REGISTRADOS ====================
+    with tab_usrs:
+        with st.container(border=True):
+            uh1, uh2 = st.columns([1.8, 1.0])
+            with uh1:
+                st.markdown("#### Usuarios Registrados en el Sistema")
+                st.caption("Consulta usuario, nombre y contraseña, edita datos o cambia la contraseña de cualquier cuenta.")
+            with uh2:
+                mostrar_claves = st.toggle("👁️ Mostrar contraseñas", value=False, key="adm_toggle_ver_pass")
+
+            # Tabla resumen general de usuarios registrados
+            filas_resumen_u = []
+            for c_key, u_dat in cuentas.items():
+                p_u = normalizar_permisos_usuario(u_dat.get("permisos"), c_key == ADMIN_PRINCIPAL_EMAIL)
+                clave_mostrar = _revelar_password(u_dat) if mostrar_claves else "••••••••"
+                filas_resumen_u.append({
+                    "Usuario": u_dat.get("username", "—"),
+                    "Nombre": u_dat.get("nombre", "—"),
+                    "Contraseña": clave_mostrar,
+                    "Correo": c_key,
+                    "Distribuidora": u_dat.get("distribuidora", "Edesur"),
+                    "Configuración": "Visible" if p_u["ver_configuracion"] else "Oculto",
+                    "Administrador": "Visible" if p_u["ver_administrador"] else "Oculto",
+                })
+            st.dataframe(pd.DataFrame(filas_resumen_u), use_container_width=True, hide_index=True)
+
+        # Lista interactiva por usuario con botones de Editar y Cambiar Contraseña
+        with st.container(border=True):
+            st.markdown("#### Gestión Individual (Editar / Cambiar Contraseña)")
+
+            correo_edit_sel = st.session_state.get("admin_editar_correo", "")
+            correo_pass_sel = st.session_state.get("admin_pass_correo", "")
+
+            lista_cuentas = list(cuentas.items())
+            for idx_u, (c_key, u_dat) in enumerate(lista_cuentas):
+                p_u = normalizar_permisos_usuario(u_dat.get("permisos"), c_key == ADMIN_PRINCIPAL_EMAIL)
+                clave_txt = _revelar_password(u_dat) if mostrar_claves else "••••••••"
+                pill_cfg = '<span class="perm-pill-on">⚙️ Config: Visible</span>' if p_u["ver_configuracion"] else '<span class="perm-pill-off">⚙️ Config: Oculto</span>'
+                pill_adm = '<span class="perm-pill-on">🛡️ Admin: Visible</span>' if p_u["ver_administrador"] else '<span class="perm-pill-off">🛡️ Admin: Oculto</span>'
+                tag_yo = " · <em>(Sesión actual)</em>" if c_key == correo_activo else ""
+
+                rc1, rc2, rc3, rc4 = st.columns([2.7, 0.95, 1.25, 0.55], gap="small")
+                with rc1:
+                    st.markdown(
+                        limpiar_html(
+                            f"""
+                            <div class="admin-user-head">{u_dat.get("username", "—")} — {u_dat.get("nombre", "—")}{tag_yo}</div>
+                            <div class="admin-user-meta">
+                                Correo: <strong>{c_key}</strong> &nbsp;|&nbsp;
+                                Contraseña: <span class="admin-pass-chip">{clave_txt}</span>
+                            </div>
+                            <div style="margin-top:5px;">{pill_cfg}{pill_adm}</div>
+                            """
+                        ),
+                        unsafe_allow_html=True,
+                    )
+                with rc2:
+                    if st.button(
+                        "✏️ Editar",
+                        key=f"adm_btn_edit_{idx_u}",
+                        type="primary" if correo_edit_sel == c_key else "secondary",
+                        use_container_width=True,
+                    ):
+                        st.session_state["admin_editar_correo"] = "" if correo_edit_sel == c_key else c_key
+                        st.session_state["admin_pass_correo"] = ""
+                        st.rerun()
+                with rc3:
+                    if st.button(
+                        "🔑 Contraseña",
+                        key=f"adm_btn_pass_{idx_u}",
+                        type="primary" if correo_pass_sel == c_key else "secondary",
+                        use_container_width=True,
+                    ):
+                        st.session_state["admin_pass_correo"] = "" if correo_pass_sel == c_key else c_key
+                        st.session_state["admin_editar_correo"] = ""
+                        st.rerun()
+                with rc4:
+                    bloqueado_del = (c_key == ADMIN_PRINCIPAL_EMAIL) or (c_key == correo_activo)
+                    if st.button(
+                        "🗑️",
+                        key=f"adm_btn_del_{idx_u}",
+                        disabled=bloqueado_del,
+                        help="Eliminar usuario" if not bloqueado_del else "No se puede eliminar la cuenta principal ni la sesión actual",
+                        use_container_width=True,
+                    ):
+                        nom_borrado = u_dat.get("nombre", "")
+                        usr_borrado = u_dat.get("username", "")
+                        ok_del, msg_del = eliminar_usuario_admin(cuentas, c_key, correo_activo)
+                        if ok_del:
+                            registrar_evento_sesion(
+                                hist_ses,
+                                evento="Usuario eliminado",
+                                usuario=usr_activo_lbl,
+                                nombre=st.session_state.get("usuario_actual", ""),
+                                correo=correo_activo,
+                                detalle=f"Eliminó la cuenta {usr_borrado} ({nom_borrado} · {c_key}).",
+                                rol=rol_actual_txt,
+                            )
+                            st.session_state["usuarios_registrados"] = cuentas
+                            st.session_state["historial_sesiones"] = hist_ses
+                            st.session_state["admin_editar_correo"] = ""
+                            st.session_state["admin_pass_correo"] = ""
+                            st.toast(msg_del)
+                            st.rerun()
+                        else:
+                            st.error(msg_del)
+
+                # Panel inline de Edición de Usuario
+                if correo_edit_sel == c_key:
+                    with st.container(border=True):
+                        st.markdown(f"**✏️ Editando cuenta: `{u_dat.get('username', '')}`**")
+                        e1, e2 = st.columns(2, gap="small")
+                        ed_usr = e1.text_input("Usuario", value=u_dat.get("username", ""), key=f"ed_usr_{idx_u}")
+                        ed_nom = e2.text_input("Nombre completo", value=u_dat.get("nombre", ""), key=f"ed_nom_{idx_u}")
+                        e3, e4, e5 = st.columns([1.4, 1.0, 1.0], gap="small")
+                        ed_cor = e3.text_input(
+                            "Correo electrónico",
+                            value=c_key,
+                            disabled=(c_key == ADMIN_PRINCIPAL_EMAIL),
+                            key=f"ed_cor_{idx_u}",
+                        )
+                        dists_l = list(TARIFAS_DISTRIBUIDORAS.keys())
+                        idx_d_ed = dists_l.index(u_dat.get("distribuidora", "Edesur")) if u_dat.get("distribuidora") in dists_l else 0
+                        ed_dist = e4.selectbox("Distribuidora", dists_l, index=idx_d_ed, key=f"ed_dist_{idx_u}")
+                        ed_dev = e5.text_input("ID Dispositivo", value=u_dat.get("device_id", "ESP32_RD_001"), key=f"ed_dev_{idx_u}")
+
+                        eb1, eb2 = st.columns([1.5, 1.0], gap="small")
+                        if eb1.button("💾 Guardar Cambios", key=f"ed_save_{idx_u}", type="primary", use_container_width=True):
+                            ok_ed, msg_ed, nuevo_c_key = editar_usuario_admin(
+                                cuentas, c_key, ed_usr, ed_nom, ed_cor, ed_dist, ed_dev
+                            )
+                            if ok_ed:
+                                if c_key == correo_activo:
+                                    st.session_state["email_actual"] = nuevo_c_key
+                                    st.session_state["username_actual"] = cuentas[nuevo_c_key]["username"]
+                                    st.session_state["usuario_actual"] = cuentas[nuevo_c_key]["nombre"]
+                                    st.session_state["device_id"] = cuentas[nuevo_c_key]["device_id"]
+                                registrar_evento_sesion(
+                                    hist_ses,
+                                    evento="Edición de usuario",
+                                    usuario=usr_activo_lbl,
+                                    nombre=st.session_state.get("usuario_actual", ""),
+                                    correo=correo_activo,
+                                    detalle=f"Editó perfil de {ed_usr} ({ed_nom} · {nuevo_c_key}).",
+                                    rol=rol_actual_txt,
+                                )
+                                st.session_state["usuarios_registrados"] = cuentas
+                                st.session_state["historial_sesiones"] = hist_ses
+                                st.session_state["admin_editar_correo"] = ""
+                                st.success(msg_ed)
+                                st.rerun()
+                            else:
+                                st.error(msg_ed)
+                        if eb2.button("Cancelar", key=f"ed_cancel_{idx_u}", use_container_width=True):
+                            st.session_state["admin_editar_correo"] = ""
+                            st.rerun()
+
+                # Panel inline de Cambio de Contraseña
+                if correo_pass_sel == c_key:
+                    with st.container(border=True):
+                        st.markdown(f"**🔑 Cambiar contraseña de: `{u_dat.get('username', '')}` ({u_dat.get('nombre', '')})**")
+                        cp1, cp2 = st.columns(2, gap="small")
+                        np1 = cp1.text_input("Nueva contraseña", type="password", placeholder="Mínimo 6 caracteres", key=f"adm_np1_{idx_u}")
+                        np2 = cp2.text_input("Confirmar nueva contraseña", type="password", placeholder="Repite la contraseña", key=f"adm_np2_{idx_u}")
+                        pb_s, pb_c = st.columns([1.5, 1.0], gap="small")
+                        if pb_s.button("💾 Actualizar Contraseña", key=f"adm_psave_{idx_u}", type="primary", use_container_width=True):
+                            ok_p, msg_p = restablecer_contrasena_cuenta(cuentas, c_key, np1, np2)
+                            if ok_p:
+                                registrar_evento_sesion(
+                                    hist_ses,
+                                    evento="Cambio de contraseña",
+                                    usuario=usr_activo_lbl,
+                                    nombre=st.session_state.get("usuario_actual", ""),
+                                    correo=correo_activo,
+                                    detalle=f"Actualizó la contraseña del usuario {u_dat.get('username', '')} ({c_key}).",
+                                    rol=rol_actual_txt,
+                                )
+                                st.session_state["usuarios_registrados"] = cuentas
+                                st.session_state["historial_sesiones"] = hist_ses
+                                st.session_state["admin_pass_correo"] = ""
+                                st.success(f"Contraseña actualizada para {u_dat.get('username', '')}.")
+                                st.rerun()
+                            else:
+                                st.error(msg_p)
+                        if pb_c.button("Cancelar", key=f"adm_pcancel_{idx_u}", use_container_width=True):
+                            st.session_state["admin_pass_correo"] = ""
+                            st.rerun()
+
+                if idx_u < len(lista_cuentas) - 1:
+                    st.markdown("<hr style='margin:8px 0; border-color:#F1F5F9;'>", unsafe_allow_html=True)
+
+        # Opción adicional para crear usuario directamente desde Administrador
+        with st.expander("➕ Crear nuevo usuario desde el panel de Administrador", expanded=False):
+            an1, an2 = st.columns(2, gap="small")
+            a_nom = an1.text_input("Nombre(s)", placeholder="Ej. Carlos", key="adm_new_nom")
+            a_ape = an2.text_input("Apellido(s)", placeholder="Ej. Santana", key="adm_new_ape")
+            a_usr_auto = generar_usuario_automatico(a_nom, a_ape, cuentas)
+            au1, au2 = st.columns(2, gap="small")
+            au1.text_input("Usuario asignado (automático)", value=a_usr_auto, disabled=True, key="adm_new_usr_prev")
+            a_dist = au2.selectbox("Distribuidora", list(TARIFAS_DISTRIBUIDORAS.keys()), key="adm_new_dist")
+            a_email = st.text_input("Correo electrónico", placeholder="usuario@correo.com", key="adm_new_email")
+            ap1, ap2 = st.columns(2, gap="small")
+            a_p1 = ap1.text_input("Contraseña", type="password", placeholder="Mínimo 6 caracteres", key="adm_new_p1")
+            a_p2 = ap2.text_input("Confirmar contraseña", type="password", placeholder="Repite contraseña", key="adm_new_p2")
+            ac1, ac2 = st.columns(2, gap="small")
+            a_perm_cfg = ac1.toggle("Mostrar botón ⚙️ Configuración", value=False, key="adm_new_perm_cfg")
+            a_perm_adm = ac2.toggle("Mostrar botón 🛡️ Administrador", value=False, key="adm_new_perm_adm")
+
+            if st.button("Crear Usuario", key="adm_btn_crear_usr", type="primary", use_container_width=True):
+                perm_nuevo_adm = {
+                    "ver_configuracion": bool(a_perm_cfg),
+                    "ver_administrador": bool(a_perm_adm),
+                    "ver_simulador": True,
+                    "ver_circuitos": True,
+                }
+                ok_cn, msg_cn, obj_cn = registrar_nueva_cuenta(
+                    cuentas, a_nom, a_ape, a_email, a_p1, a_p2, a_dist, permisos_iniciales=perm_nuevo_adm
+                )
+                if ok_cn and obj_cn is not None:
+                    registrar_evento_sesion(
+                        hist_ses,
+                        evento="Cuenta creada",
+                        usuario=usr_activo_lbl,
+                        nombre=st.session_state.get("usuario_actual", ""),
+                        correo=correo_activo,
+                        detalle=f"Creó el usuario {obj_cn['username']} ({obj_cn['email']}) desde Administrador.",
+                        rol=rol_actual_txt,
+                    )
+                    st.session_state["usuarios_registrados"] = cuentas
+                    st.session_state["historial_sesiones"] = hist_ses
+                    st.success(msg_cn)
+                    st.rerun()
+                else:
+                    st.error(msg_cn)
+
+    # ==================== TAB 3: PERMISOS Y VISIBILIDAD DE BOTONES ====================
+    with tab_perms:
+        with st.container(border=True):
+            st.markdown('<h4 class="card-title-center">Permisos de Visibilidad por Usuario</h4>', unsafe_allow_html=True)
+            st.caption(
+                "Activa o desactiva cada interruptor para mostrar u ocultar los botones de la barra lateral izquierda "
+                "(Configuración, Administrador, Simulador y Control de Circuitos) a cada usuario."
+            )
+
+            # Acciones rápidas globales sobre usuarios estándar (no principal)
+            qa1, qa2 = st.columns(2, gap="small")
+            if qa1.button("🔒 Ocultar Configuración y Admin a usuarios", key="adm_bulk_hide", use_container_width=True):
+                cambiados = 0
+                for c_k, u_d in cuentas.items():
+                    if c_k == ADMIN_PRINCIPAL_EMAIL or c_k == correo_activo:
+                        continue
+                    p_cur = normalizar_permisos_usuario(u_d.get("permisos"), False)
+                    p_cur["ver_configuracion"] = False
+                    p_cur["ver_administrador"] = False
+                    ok_b, _ = actualizar_permisos_usuario_admin(cuentas, c_k, p_cur)
+                    if ok_b:
+                        cambiados += 1
+                registrar_evento_sesion(
+                    hist_ses,
+                    evento="Cambio de permisos",
+                    usuario=usr_activo_lbl,
+                    nombre=st.session_state.get("usuario_actual", ""),
+                    correo=correo_activo,
+                    detalle=f"Ocultó botones Configuración y Administrador a {cambiados} usuario(s).",
+                    rol=rol_actual_txt,
+                )
+                st.session_state["usuarios_registrados"] = cuentas
+                st.session_state["historial_sesiones"] = hist_ses
+                st.success(f"Permisos restringidos en {cambiados} cuenta(s) de usuario.")
+                st.rerun()
+
+            if qa2.button("🔓 Permitir Configuración a todos los usuarios", key="adm_bulk_show_cfg", use_container_width=True):
+                cambiados = 0
+                for c_k, u_d in cuentas.items():
+                    p_cur = normalizar_permisos_usuario(u_d.get("permisos"), c_k == ADMIN_PRINCIPAL_EMAIL)
+                    p_cur["ver_configuracion"] = True
+                    ok_b, _ = actualizar_permisos_usuario_admin(cuentas, c_k, p_cur)
+                    if ok_b:
+                        cambiados += 1
+                registrar_evento_sesion(
+                    hist_ses,
+                    evento="Cambio de permisos",
+                    usuario=usr_activo_lbl,
+                    nombre=st.session_state.get("usuario_actual", ""),
+                    correo=correo_activo,
+                    detalle=f"Habilitó botón Configuración a {cambiados} cuenta(s).",
+                    rol=rol_actual_txt,
+                )
+                st.session_state["usuarios_registrados"] = cuentas
+                st.session_state["historial_sesiones"] = hist_ses
+                st.success("Botón Configuración habilitado para todos los usuarios.")
+                st.rerun()
+
+            st.divider()
+
+            lista_p = list(cuentas.items())
+            for idx_p, (c_key, u_dat) in enumerate(lista_p):
+                es_admin_p = (c_key == ADMIN_PRINCIPAL_EMAIL)
+                p_act = normalizar_permisos_usuario(u_dat.get("permisos"), es_admin_p)
+
+                st.markdown(
+                    f"**{u_dat.get('username', '—')}** — {u_dat.get('nombre', '—')} "
+                    f"<span style='color:#64748B; font-size:0.84rem;'>({c_key})</span>"
+                    + (" <span class='perm-pill-on'>Admin Principal</span>" if es_admin_p else ""),
+                    unsafe_allow_html=True,
+                )
+
+                pc1, pc2, pc3, pc4 = st.columns(4, gap="small")
+                nv_cfg = pc1.toggle(
+                    "⚙️ Configuración",
+                    value=p_act["ver_configuracion"],
+                    key=f"perm_cfg_{idx_p}_{c_key}",
+                )
+                nv_adm = pc2.toggle(
+                    "🛡️ Administrador",
+                    value=p_act["ver_administrador"],
+                    disabled=es_admin_p,
+                    key=f"perm_adm_{idx_p}_{c_key}",
+                )
+                nv_sim = pc3.toggle(
+                    "🧪 Simulador",
+                    value=p_act["ver_simulador"],
+                    key=f"perm_sim_{idx_p}_{c_key}",
+                )
+                nv_cir = pc4.toggle(
+                    "🎛️ Circuitos",
+                    value=p_act["ver_circuitos"],
+                    key=f"perm_cir_{idx_p}_{c_key}",
+                )
+
+                nuevo_dict_p = {
+                    "ver_configuracion": bool(nv_cfg),
+                    "ver_administrador": bool(nv_adm),
+                    "ver_simulador": bool(nv_sim),
+                    "ver_circuitos": bool(nv_cir),
+                }
+                if nuevo_dict_p != p_act:
+                    ok_up, msg_up = actualizar_permisos_usuario_admin(cuentas, c_key, nuevo_dict_p)
+                    if ok_up:
+                        registrar_evento_sesion(
+                            hist_ses,
+                            evento="Cambio de permisos",
+                            usuario=usr_activo_lbl,
+                            nombre=st.session_state.get("usuario_actual", ""),
+                            correo=correo_activo,
+                            detalle=(
+                                f"Permisos de {u_dat.get('username', '')}: "
+                                f"Config={'ON' if nv_cfg else 'OFF'}, Admin={'ON' if nv_adm else 'OFF'}, "
+                                f"Sim={'ON' if nv_sim else 'OFF'}, Circ={'ON' if nv_cir else 'OFF'}."
+                            ),
+                            rol=rol_actual_txt,
+                        )
+                        st.session_state["usuarios_registrados"] = cuentas
+                        st.session_state["historial_sesiones"] = hist_ses
+                        st.toast(f"Permisos actualizados para {u_dat.get('username', '')}")
+                        st.rerun()
+                    else:
+                        st.error(msg_up)
+
+                if idx_p < len(lista_p) - 1:
+                    st.markdown("<hr style='margin:8px 0; border-color:#F1F5F9;'>", unsafe_allow_html=True)
+
+        # Permisos por defecto para nuevas cuentas creadas desde la pantalla de registro
+        with st.container(border=True):
+            st.markdown("#### Permisos Predeterminados para Nuevos Usuarios")
+            st.caption("Define qué botones verán automáticamente las cuentas nuevas creadas desde la pantalla de acceso.")
+
+            pdef = st.session_state.get("permisos_defecto_nuevos") or cargar_permisos_defecto()
+            d1, d2, d3, d4 = st.columns(4, gap="small")
+            nd_cfg = d1.toggle("Mostrar ⚙️ Configuración", value=bool(pdef.get("ver_configuracion", False)), key="pdef_cfg")
+            nd_adm = d2.toggle("Mostrar 🛡️ Administrador", value=bool(pdef.get("ver_administrador", False)), key="pdef_adm")
+            nd_sim = d3.toggle("Mostrar 🧪 Simulador", value=bool(pdef.get("ver_simulador", True)), key="pdef_sim")
+            nd_cir = d4.toggle("Mostrar 🎛️ Circuitos", value=bool(pdef.get("ver_circuitos", True)), key="pdef_cir")
+
+            nuevo_pdef = {
+                "ver_configuracion": bool(nd_cfg),
+                "ver_administrador": bool(nd_adm),
+                "ver_simulador": bool(nd_sim),
+                "ver_circuitos": bool(nd_cir),
+            }
+            if nuevo_pdef != pdef:
+                guardar_permisos_defecto(nuevo_pdef)
+                st.session_state["permisos_defecto_nuevos"] = nuevo_pdef
+                st.toast("Permisos predeterminados para nuevos usuarios actualizados.")
+                st.rerun()
+
+
 # ==================== ENRUTADOR DE VISTAS Y AUTO-REFRESCO 24/7 ====================
 vista = st.session_state["vista_actual"]
 if vista == "panel":
     vista_panel_principal()
 elif vista == "historial":
     vista_historial_habitos()
-elif vista == "circuitos":
+elif vista == "circuitos" and permisos_actuales.get("ver_circuitos", True):
     vista_control_circuitos()
 elif vista == "calidad":
     vista_calidad_red()
 elif vista == "tarifas":
     vista_tabla_tarifas()
-elif vista == "simulador":
+elif vista == "simulador" and permisos_actuales.get("ver_simulador", True):
     vista_simulador()
-elif vista == "configuracion":
+elif vista == "configuracion" and permisos_actuales.get("ver_configuracion", False):
     vista_configuracion()
+elif vista == "administrador" and permisos_actuales.get("ver_administrador", False):
+    vista_administrador()
 else:
+    st.session_state["vista_actual"] = "panel"
     vista_panel_principal()
 
 # Auto-refresco no intrusivo en vistas de monitoreo en vivo (requiere Streamlit >= 1.37)
