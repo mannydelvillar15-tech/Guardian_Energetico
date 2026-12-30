@@ -1,6 +1,10 @@
+import base64
+import hashlib
 import io
+import json
 import math
 import os
+import re
 from datetime import datetime, timedelta, timezone
 import pandas as pd
 import plotly.graph_objects as go
@@ -670,6 +674,93 @@ CUSTOM_CSS = """
         letter-spacing: -0.01em;
     }
 
+    /* Pantalla de Acceso (Login + Crear Cuenta) con Logo a la izquierda */
+    .auth-brand-card {
+        background: linear-gradient(160deg, #FFFFFF 0%, #EFF6FF 65%, #ECFEFF 100%);
+        border: 1px solid #DBEAFE;
+        border-radius: 20px;
+        padding: 34px 26px;
+        text-align: center;
+        box-shadow: 0 8px 28px rgba(15, 23, 42, 0.06);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        min-height: 440px;
+    }
+    .auth-logo-img {
+        width: 100%;
+        max-width: 265px;
+        height: auto;
+        display: block;
+        margin: 0 auto 14px auto;
+    }
+    .auth-divider {
+        width: 68px;
+        height: 4px;
+        border-radius: 999px;
+        background: linear-gradient(90deg, #0F172A 0%, #2563EB 55%, #10B981 100%);
+        margin: 4px auto 14px auto;
+    }
+    .auth-app-name {
+        font-size: 1.72rem;
+        font-weight: 800;
+        color: #0F172A;
+        letter-spacing: -0.02em;
+        line-height: 1.15;
+        margin: 0;
+    }
+    .auth-app-sub {
+        font-size: 0.88rem;
+        font-weight: 600;
+        color: #475569;
+        margin-top: 6px;
+        margin-bottom: 20px;
+    }
+    .auth-features {
+        width: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+        text-align: left;
+        margin-top: 4px;
+    }
+    .auth-feat-item {
+        background: rgba(255, 255, 255, 0.86);
+        border: 1px solid #E2E8F0;
+        border-radius: 12px;
+        padding: 9px 13px;
+        font-size: 0.84rem;
+        font-weight: 600;
+        color: #1E293B;
+        display: flex;
+        align-items: center;
+        gap: 9px;
+    }
+    @media (max-width: 768px) {
+        .auth-brand-card {
+            min-height: auto;
+            padding: 22px 18px;
+            margin-bottom: 12px;
+        }
+    }
+    /* Botón primario de formularios alineado a la paleta Energy & Control */
+    .stFormSubmitButton > button[kind="primary"],
+    .stFormSubmitButton > button[data-testid="stBaseButton-primaryFormSubmit"] {
+        background: linear-gradient(90deg, #2563EB 0%, #0EA5E9 100%) !important;
+        border: none !important;
+        color: #FFFFFF !important;
+        font-weight: 700 !important;
+        border-radius: 12px !important;
+        padding: 0.60rem 1rem !important;
+        box-shadow: 0 4px 14px rgba(37, 99, 235, 0.28) !important;
+    }
+    .stFormSubmitButton > button[kind="primary"]:hover,
+    .stFormSubmitButton > button[data-testid="stBaseButton-primaryFormSubmit"]:hover {
+        background: linear-gradient(90deg, #1D4ED8 0%, #0284C7 100%) !important;
+        color: #FFFFFF !important;
+    }
+
     footer {visibility: hidden;}
 </style>
 """
@@ -709,6 +800,30 @@ def obtener_logo_svg(modo_oscuro: bool = True) -> str:
     </div>
     """
     return limpiar_html(html)
+
+
+# ==================== LOGO EMPRESA ENERGY & CONTROL (LOGIN / CREAR CUENTA) ====================
+LOGO_ENERGY_CONTROL_B64 = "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"
+
+
+def obtener_logo_energy_control_data_uri() -> str:
+    """Usa logo_energy_control.jpeg/.png local si existe junto al script; si no, usa el logo embebido."""
+    base_dir = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else "."
+    candidatos = [
+        ("logo_energy_control.png", "image/png"),
+        ("logo_energy_control.jpeg", "image/jpeg"),
+        ("logo_energy_control.jpg", "image/jpeg"),
+    ]
+    for nombre_arch, mime in candidatos:
+        ruta = os.path.join(base_dir, nombre_arch)
+        if os.path.isfile(ruta):
+            try:
+                with open(ruta, "rb") as f_img:
+                    b64_local = base64.b64encode(f_img.read()).decode("ascii")
+                return f"data:{mime};base64,{b64_local}"
+            except Exception:
+                pass
+    return f"data:image/png;base64,{LOGO_ENERGY_CONTROL_B64}"
 
 
 # ==================== VELOCÍMETRO SVG DE AGUJA (ESTILO APP MÓVIL) ====================
@@ -2077,11 +2192,118 @@ def generar_pdf_historial(
     return buf.getvalue(), None
 
 
+# ==================== GESTIÓN DE CUENTAS (INICIAR SESIÓN Y CREAR CUENTA) ====================
+ARCHIVO_USUARIOS_LOCAL = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else ".",
+    "usuarios_guardian.json",
+)
+EMAIL_REGEX = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+
+
+def _hash_password(password: str, salt: str = "GE_RD_v2_2026") -> str:
+    return hashlib.sha256(f"{salt}:{password}".encode("utf-8")).hexdigest()
+
+
+def _cuentas_por_defecto() -> dict:
+    return {
+        "admin@guardianrd.com": {
+            "nombre": "Propietario Demo",
+            "email": "admin@guardianrd.com",
+            "password_hash": _hash_password("guardian2026"),
+            "device_id": "ESP32_RD_001",
+            "distribuidora": "Edesur",
+            "creado_en": "2026-01-01T00:00:00-04:00",
+        }
+    }
+
+
+def cargar_usuarios_locales(ruta_archivo: str = ARCHIVO_USUARIOS_LOCAL) -> dict:
+    cuentas = _cuentas_por_defecto()
+    try:
+        if os.path.isfile(ruta_archivo):
+            with open(ruta_archivo, "r", encoding="utf-8") as f_u:
+                guardados = json.load(f_u)
+            if isinstance(guardados, dict):
+                for correo, datos in guardados.items():
+                    if isinstance(datos, dict) and datos.get("password_hash"):
+                        cuentas[str(correo).strip().lower()] = datos
+    except Exception:
+        pass
+    return cuentas
+
+
+def guardar_usuarios_locales(cuentas: dict, ruta_archivo: str = ARCHIVO_USUARIOS_LOCAL) -> bool:
+    try:
+        with open(ruta_archivo, "w", encoding="utf-8") as f_u:
+            json.dump(cuentas, f_u, ensure_ascii=False, indent=2)
+        return True
+    except Exception:
+        return False
+
+
+def registrar_nueva_cuenta(
+    cuentas: dict,
+    nombre: str,
+    email: str,
+    password: str,
+    confirm_password: str,
+    device_id: str = "ESP32_RD_001",
+    distribuidora: str = "Edesur",
+    ruta_archivo: str = ARCHIVO_USUARIOS_LOCAL,
+) -> tuple[bool, str, dict | None]:
+    nombre_limpio = nombre.strip()
+    email_limpio = email.strip().lower()
+    dev_limpio = device_id.strip() or "ESP32_RD_001"
+
+    if len(nombre_limpio) < 2:
+        return False, "Ingresa tu nombre completo (al menos 2 caracteres).", None
+    if not EMAIL_REGEX.match(email_limpio):
+        return False, "Ingresa un correo electrónico válido (ej. nombre@correo.com).", None
+    if email_limpio in cuentas:
+        return False, "Ya existe una cuenta registrada con ese correo electrónico.", None
+    if len(password) < 6:
+        return False, "La contraseña debe tener al menos 6 caracteres.", None
+    if password != confirm_password:
+        return False, "Las contraseñas no coinciden.", None
+
+    nuevo_usuario = {
+        "nombre": nombre_limpio,
+        "email": email_limpio,
+        "password_hash": _hash_password(password),
+        "device_id": dev_limpio,
+        "distribuidora": distribuidora if distribuidora in TARIFAS_DISTRIBUIDORAS else "Edesur",
+        "creado_en": ahora_rd().isoformat(),
+    }
+    cuentas[email_limpio] = nuevo_usuario
+    guardar_usuarios_locales(cuentas, ruta_archivo=ruta_archivo)
+    return True, "Cuenta creada correctamente.", nuevo_usuario
+
+
+def verificar_credenciales(cuentas: dict, identificador: str, password: str) -> tuple[bool, dict | None]:
+    clave_id = identificador.strip().lower()
+    if not clave_id or not password:
+        return False, None
+    usuario = cuentas.get(clave_id)
+    if usuario is None:
+        # Permitir iniciar también con el prefijo del usuario antes de '@' si es único
+        coincidencias = [u for k, u in cuentas.items() if k.split("@")[0] == clave_id]
+        if len(coincidencias) == 1:
+            usuario = coincidencias[0]
+    if usuario is None:
+        return False, None
+    if usuario.get("password_hash") == _hash_password(password):
+        return True, usuario
+    return False, None
+
+
 # ==================== INICIALIZACIÓN DE ESTADO DE SESIÓN ====================
 def inicializar_estado() -> None:
     defaults = {
-        "autenticado": True,
+        "autenticado": False,
+        "modo_acceso": "login",
         "usuario_actual": "Propietario Demo",
+        "email_actual": "admin@guardianrd.com",
+        "usuarios_registrados": cargar_usuarios_locales(),
         "vista_actual": "panel",
         "origen_datos": "Simulador interactivo (sin hardware)",
         "device_id": "ESP32_RD_001",
@@ -2139,28 +2361,177 @@ def inicializar_estado() -> None:
 inicializar_estado()
 
 
-# ==================== PANTALLA DE INICIO DE SESIÓN ====================
+# ==================== PANTALLA DE ACCESO (INICIAR SESIÓN Y CREAR CUENTA) ====================
+def _activar_sesion_usuario(datos_usuario: dict) -> None:
+    st.session_state["autenticado"] = True
+    st.session_state["usuario_actual"] = datos_usuario.get("nombre", "Propietario")
+    st.session_state["email_actual"] = datos_usuario.get("email", "")
+    st.session_state["device_id"] = datos_usuario.get("device_id", "ESP32_RD_001")
+    dist_u = datos_usuario.get("distribuidora", "Edesur")
+    if dist_u in TARIFAS_DISTRIBUIDORAS:
+        vals = TARIFAS_DISTRIBUIDORAS[dist_u]
+        st.session_state.update({
+            "distribuidora_activa": dist_u,
+            "tarifa_t1": vals["tarifa_t1"],
+            "tarifa_t2": vals["tarifa_t2"],
+            "tarifa_t3": vals["tarifa_t3"],
+            "tarifa_alta_rd": vals["tarifa_alta_rd"],
+        })
+    st.session_state["vista_actual"] = "panel"
+
+
 def renderizar_login() -> None:
-    _, col_c, _ = st.columns([1, 1.3, 1])
-    with col_c:
-        st.markdown("<div style='height:1.5rem;'></div>", unsafe_allow_html=True)
-        st.markdown(obtener_logo_svg(modo_oscuro=False), unsafe_allow_html=True)
-        with st.container(border=True):
-            st.subheader("Iniciar Sesión")
-            st.caption("Accede al monitoreo en tiempo real y control de contactores de tu instalación.")
-            with st.form("form_login"):
-                usuario = st.text_input("Usuario o correo", value="admin@guardianrd.com")
-                clave = st.text_input("Contraseña", value="guardian2026", type="password")
-                submitted = st.form_submit_button("Entrar al Panel", type="primary", use_container_width=True)
-                if submitted:
-                    if usuario.strip() and clave.strip():
-                        st.session_state["autenticado"] = True
-                        st.session_state["usuario_actual"] = usuario.split("@")[0].title()
-                        st.session_state["vista_actual"] = "panel"
+    st.markdown("<div style='height:1.2rem;'></div>", unsafe_allow_html=True)
+
+    # Centrar el conjunto split-screen (Logo a la izquierda + Casillas de llenado a la derecha)
+    _, col_wrap, _ = st.columns([0.12, 2.4, 0.12])
+    with col_wrap:
+        col_logo, col_form = st.columns([1.0, 1.18], gap="large")
+
+        # ---- COLUMNA IZQUIERDA: LOGO ENERGY & CONTROL + NOMBRE "GUARDIÁN ENERGÉTICO" DEBAJO ----
+        with col_logo:
+            logo_uri = obtener_logo_energy_control_data_uri()
+            brand_html = f"""
+            <div class="auth-brand-card">
+                <img src="{logo_uri}" alt="Energy &amp; Control" class="auth-logo-img" />
+                <div class="auth-divider"></div>
+                <div class="auth-app-name">Guardián Energético</div>
+                <div class="auth-app-sub">Sistema Inteligente BTS-1 · RD v2.0</div>
+                <div class="auth-features">
+                    <div class="auth-feat-item"><span>⚡</span><span>Control de consumo y prevención del salto tarifario</span></div>
+                    <div class="auth-feat-item"><span>🎛️</span><span>Encendido y apagado remoto de circuitos K1–K4</span></div>
+                    <div class="auth-feat-item"><span>📊</span><span>Monitoreo 24/7, hábitos diarios y reportes PDF/Excel</span></div>
+                </div>
+            </div>
+            """
+            st.markdown(limpiar_html(brand_html), unsafe_allow_html=True)
+
+        # ---- COLUMNA DERECHA: CASILLAS DE LLENADO (INICIAR SESIÓN / CREAR CUENTA) ----
+        with col_form:
+            with st.container(border=True):
+                modo_acceso = st.session_state.get("modo_acceso", "login")
+                if modo_acceso not in ("login", "registro"):
+                    modo_acceso = "login"
+                    st.session_state["modo_acceso"] = "login"
+
+                tab_c1, tab_c2 = st.columns(2, gap="small")
+                with tab_c1:
+                    if st.button(
+                        "🔐 Iniciar Sesión",
+                        key="btn_auth_tab_login",
+                        type="primary" if modo_acceso == "login" else "secondary",
+                        use_container_width=True,
+                    ):
+                        st.session_state["modo_acceso"] = "login"
                         st.rerun()
-                    else:
-                        st.error("Ingresa un usuario y contraseña válidos.")
-            st.caption("Modo demostración listo para probar con las credenciales precargadas.")
+                with tab_c2:
+                    if st.button(
+                        "📝 Crear Cuenta",
+                        key="btn_auth_tab_registro",
+                        type="primary" if modo_acceso == "registro" else "secondary",
+                        use_container_width=True,
+                    ):
+                        st.session_state["modo_acceso"] = "registro"
+                        st.rerun()
+
+                st.markdown("<div style='height:4px;'></div>", unsafe_allow_html=True)
+                cuentas = st.session_state.get("usuarios_registrados") or cargar_usuarios_locales()
+                st.session_state["usuarios_registrados"] = cuentas
+
+                if modo_acceso == "login":
+                    st.markdown("### Bienvenido de nuevo")
+                    st.caption("Accede al monitoreo en tiempo real y control de contactores de tu instalación.")
+                    correo_prefill = st.session_state.get("email_actual", "admin@guardianrd.com")
+                    clave_prefill = "guardian2026" if correo_prefill == "admin@guardianrd.com" else ""
+
+                    with st.form("form_login"):
+                        usuario_in = st.text_input(
+                            "Usuario o correo electrónico",
+                            value=correo_prefill,
+                            placeholder="ejemplo@correo.com",
+                        )
+                        clave_in = st.text_input(
+                            "Contraseña",
+                            value=clave_prefill,
+                            type="password",
+                            placeholder="Ingresa tu contraseña",
+                        )
+                        submitted = st.form_submit_button(
+                            "Entrar al Panel",
+                            type="primary",
+                            use_container_width=True,
+                        )
+                        if submitted:
+                            ok_login, datos_u = verificar_credenciales(cuentas, usuario_in, clave_in)
+                            if ok_login and datos_u is not None:
+                                _activar_sesion_usuario(datos_u)
+                                st.rerun()
+                            else:
+                                st.error("Usuario o contraseña incorrectos. Verifica tus datos o crea una cuenta nueva.")
+
+                    st.caption(
+                        "Cuenta demo precargada: `admin@guardianrd.com` · Clave: `guardian2026`. "
+                        "¿Nuevo aquí? Pulsa **📝 Crear Cuenta** arriba."
+                    )
+
+                else:
+                    st.markdown("### Crear Cuenta Nueva")
+                    st.caption("Registra tu cuenta para vincular tu dispositivo Guardián Energético.")
+
+                    with st.form("form_registro"):
+                        reg_nombre = st.text_input(
+                            "Nombre completo",
+                            placeholder="Ej. Manuel Del Villar",
+                        )
+                        reg_email = st.text_input(
+                            "Correo electrónico",
+                            placeholder="nombre@correo.com",
+                        )
+                        p1, p2 = st.columns(2, gap="small")
+                        reg_pass = p1.text_input(
+                            "Contraseña",
+                            type="password",
+                            placeholder="Mínimo 6 caracteres",
+                        )
+                        reg_pass2 = p2.text_input(
+                            "Confirmar contraseña",
+                            type="password",
+                            placeholder="Repite tu contraseña",
+                        )
+                        d1, d2 = st.columns(2, gap="small")
+                        reg_device = d1.text_input(
+                            "ID del Dispositivo (ESP32)",
+                            value="ESP32_RD_001",
+                        )
+                        reg_dist = d2.selectbox(
+                            "Distribuidora",
+                            options=list(TARIFAS_DISTRIBUIDORAS.keys()),
+                            index=0,
+                        )
+
+                        reg_submit = st.form_submit_button(
+                            "Crear Cuenta y Entrar",
+                            type="primary",
+                            use_container_width=True,
+                        )
+                        if reg_submit:
+                            ok_reg, msg_reg, nuevo_u = registrar_nueva_cuenta(
+                                cuentas=cuentas,
+                                nombre=reg_nombre,
+                                email=reg_email,
+                                password=reg_pass,
+                                confirm_password=reg_pass2,
+                                device_id=reg_device,
+                                distribuidora=reg_dist,
+                            )
+                            if ok_reg and nuevo_u is not None:
+                                st.session_state["usuarios_registrados"] = cuentas
+                                _activar_sesion_usuario(nuevo_u)
+                                st.rerun()
+                            else:
+                                st.error(msg_reg)
+
+                    st.caption("Tu cuenta se guarda localmente (`usuarios_guardian.json`) para volver a entrar cuando cierres sesión.")
 
 
 if not st.session_state["autenticado"]:
@@ -2209,6 +2580,7 @@ with st.sidebar:
     st.markdown("<hr style='margin:12px 0; border-color:rgba(148,163,184,0.22);'>", unsafe_allow_html=True)
     if st.button("🚪  Cerrar Sesión", key="btn_logout", use_container_width=True):
         st.session_state["autenticado"] = False
+        st.session_state["modo_acceso"] = "login"
         st.rerun()
 
     st.caption("Estimación tarifaria referencial sujeta al pliego vigente de la EDE.")
